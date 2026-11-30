@@ -53,7 +53,7 @@ const ENGLISH_LABELS: Array<[RegExp, string]> = [
   [/查封号/g, 'ban lookup'],
   [/查战绩/g, 'match history query'],
   [/查合集/g, 'shard query'],
-  [/海符榜/g, 'shard ranking query'],
+  [/海斗|海符榜/g, 'ARAM augment query'],
   [/查骗子/g, 'scammer lookup'],
   [/查同行/g, 'peer lookup'],
   [/查询/g, 'query']

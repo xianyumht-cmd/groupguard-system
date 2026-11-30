@@ -294,7 +294,7 @@ try {
 
   const overview = getQueryOverview();
   assert.equal(overview.rows.find((row: any) => row.type === 'lol_ban')?.dataSource, 'local-api');
-  assert.equal(overview.rows.find((row: any) => row.type === 'lol_aram_augments')?.trigger, '海符榜');
+  assert.equal(overview.rows.find((row: any) => row.type === 'lol_aram_augments')?.trigger, '海斗');
 
   configStateService.setConfig(normalizePluginConfig({} as any));
   const unconfigured = getQueryOverview();

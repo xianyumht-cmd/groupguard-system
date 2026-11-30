@@ -81,14 +81,14 @@ export function patchQueryPageHtml(source: string): string {
   );
   page = replaceOnce(
     page,
-    "var names={lol_ban:'查封号',lol_battle:'查战绩',lol_hidden:'查隐藏',lol_shard:'查合集',lol_aram_augments:'海符榜',scammer:'骗子查询',peer:'同行查询',ele_build:'ELE下载'};",
-    "var names={lol_ban:'查封号',lol_battle:'查战绩',lol_shard:'查合集',lol_aram_augments:'海符榜',scammer:'骗子查询',peer:'同行查询',dynamic:'动态查询默认',ele_build:'ELE下载'};",
+    "var names={lol_ban:'查封号',lol_battle:'查战绩',lol_hidden:'查隐藏',lol_shard:'查合集',lol_aram_augments:'海斗',scammer:'骗子查询',peer:'同行查询',ele_build:'ELE下载'};",
+    "var names={lol_ban:'查封号',lol_battle:'查战绩',lol_shard:'查合集',lol_aram_augments:'海斗',scammer:'骗子查询',peer:'同行查询',dynamic:'动态查询默认',ele_build:'ELE下载'};",
     'names'
   );
   page = replaceOnce(
     page,
-    "var triggers={lol_ban:'查封号',lol_battle:'查战绩',lol_hidden:'查隐藏',lol_shard:'查合集',lol_aram_augments:'海符榜',scammer:'查骗子',peer:'查同行',ele_build:'ELE下载'};",
-    "var triggers={lol_ban:'查封号',lol_battle:'查战绩',lol_shard:'查合集',lol_aram_augments:'海符榜',scammer:'查骗子',peer:'查同行',dynamic:'动态命令',ele_build:'ELE下载'};",
+    "var triggers={lol_ban:'查封号',lol_battle:'查战绩',lol_hidden:'查隐藏',lol_shard:'查合集',lol_aram_augments:'海斗',scammer:'查骗子',peer:'查同行',ele_build:'ELE下载'};",
+    "var triggers={lol_ban:'查封号',lol_battle:'查战绩',lol_shard:'查合集',lol_aram_augments:'海斗',scammer:'查骗子',peer:'查同行',dynamic:'动态命令',ele_build:'ELE下载'};",
     'triggers'
   );
   page = replaceOnce(

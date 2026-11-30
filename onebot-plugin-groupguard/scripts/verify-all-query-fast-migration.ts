@@ -67,7 +67,7 @@ function contextFor(plugin: any, rawMessage: string) {
 const aramPlugin = createAramIntranetCommandPlugin();
 const banPlugin = createLolbanIntranetCommandPlugin();
 assert.equal(aramPlugin.definition.id, 'builtin.query.aram.intranet');
-assert.equal(aramPlugin.definition.trigger.value, '海符榜');
+assert.equal(aramPlugin.definition.trigger.value, '海斗');
 assert.equal(aramPlugin.definition.featureKey, 'query.lol_aram_augments');
 assert.ok(Number(aramPlugin.definition.priority || 0) > 40);
 assert.equal(banPlugin.definition.id, 'builtin.query.lolban.intranet');
@@ -76,6 +76,7 @@ assert.equal(banPlugin.definition.featureKey, 'query.lol_ban');
 assert.ok(Number(banPlugin.definition.priority || 0) > 40);
 
 for (const removed of [
+  '海斗',
   '海符榜',
   '查封号',
   '设置封号主接口',
@@ -152,8 +153,8 @@ try {
 
   let executeAramCount = 0;
   const executedAram = await executeAramIntranetQuery(
-    inputFor(aramPlugin.definition.id, '海符榜', '亚索'),
-    contextFor(aramPlugin, '海符榜 亚索'),
+    inputFor(aramPlugin.definition.id, '海斗', '亚索'),
+    contextFor(aramPlugin, '海斗 亚索'),
     (async (_baseUrl: string, payload: any) => {
       executeAramCount += 1;
       assert.equal(payload.feature, 'aram');
@@ -183,8 +184,8 @@ try {
 
   let failedAramCount = 0;
   const failedAram = await executeAramIntranetQuery(
-    inputFor(aramPlugin.definition.id, '海符榜', '亚索'),
-    contextFor(aramPlugin, '海符榜 亚索'),
+    inputFor(aramPlugin.definition.id, '海斗', '亚索'),
+    contextFor(aramPlugin, '海斗 亚索'),
     (async () => {
       failedAramCount += 1;
       throw new TypeError('fetch failed');
@@ -225,7 +226,7 @@ for (const forbidden of [
 assert.equal(/\bfetch\s*\(/.test(runtimeSource), false, 'runtime command plugin must not call fetch directly');
 
 const legacySource = await readFile(interactionSourcePath, 'utf8');
-assert.match(legacySource, /if \(text\.startsWith\('海符榜'\)\)/, 'legacy code should remain reviewable during migration');
+assert.match(legacySource, /matchAramCommandName\(text\)/, 'legacy aram route must delegate to the shared command-name resolver');
 assert.match(legacySource, /if \(text\.startsWith\('查封号'\)\)/, 'legacy ban code should remain reviewable during migration');
 
 console.log('all-query fast migration verification passed');

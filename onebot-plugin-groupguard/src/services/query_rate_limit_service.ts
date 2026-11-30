@@ -1,4 +1,5 @@
 import { configStateService } from '../core/state-services/config_state_service';
+import { isAramCommand } from '../dynamic-commands/aram_command_names';
 
 interface RateCounterBucket {
   windowStart: number;
@@ -60,7 +61,7 @@ function inferFeatureKeyFromLabel(label: string): string {
   if (text.startsWith('查战绩')) return 'query.lol_battle';
   if (text.startsWith('查隐藏')) return 'query.lol_hidden';
   if (text.startsWith('查合集')) return 'query.lol_shard';
-  if (text.startsWith('海符榜')) return 'query.lol_shard';
+  if (isAramCommand(text)) return 'query.lol_shard';
   if (text.startsWith('查骗子') || text.startsWith('举报骗子')) return 'query.scammer';
   if (text.startsWith('查同行') || text.startsWith('举报同行')) return 'query.peer';
   return 'query.generic';

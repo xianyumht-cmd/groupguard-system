@@ -1,6 +1,7 @@
 import { configStateService } from '../../core/state-services/config_state_service';
 import { saveConfigStrict } from '../../commands/common';
 import { requestShardDelivery } from '../../dynamic-commands/intranet_query_runtime_plugin';
+import { ARAM_COMMAND_NAME } from '../../dynamic-commands/aram_command_names';
 import { applyPatch } from './object_patch';
 import type { SnowLumaAdminServerOptions } from './types';
 
@@ -25,7 +26,7 @@ const QUERY_TYPES: Array<{ type: QueryType; name: string; trigger: string; featu
   { type: 'lol_battle', name: '查战绩', trigger: '查战绩', featureKey: 'query.lol_battle', dataSource: 'local-api' },
   { type: 'lol_hidden', name: '查隐藏', trigger: '查隐藏', featureKey: 'query.lol_hidden', dataSource: 'local-api' },
   { type: 'lol_shard', name: '查合集', trigger: '查合集', featureKey: 'query.lol_shard', dataSource: 'local-api' },
-  { type: 'lol_aram_augments', name: '海符榜', trigger: '海符榜', featureKey: 'query.lol_aram_augments', dataSource: 'local-api' },
+  { type: 'lol_aram_augments', name: ARAM_COMMAND_NAME, trigger: ARAM_COMMAND_NAME, featureKey: 'query.lol_aram_augments', dataSource: 'local-api' },
   { type: 'scammer', name: '骗子查询', trigger: '查骗子', featureKey: 'query.scammer', dataSource: 'external' },
   { type: 'peer', name: '同行查询', trigger: '查同行', featureKey: 'query.peer', dataSource: 'local-db' },
   { type: 'ele_build', name: 'ELE下载', trigger: 'ELE下载', featureKey: 'dynamic.ele_build', dataSource: 'external' }
@@ -61,8 +62,11 @@ function getProfile(config: any, type: QueryType): QueryCommandProfile {
 }
 
 function defaultOutputFor(config: any, global: any, type: QueryType): string {
-  if (type === 'lol_shard' || type === 'lol_aram_augments') return 'image';
-  if (type === 'lol_ban' || type === 'scammer' || type === 'peer' || type === 'ele_build') return 'text';
+  // The raw /api/query/overview contract must agree with the runtime and
+  // WebUI: battle defaults to image, while the other intranet queries follow
+  // the configured global output unless their profile overrides it.
+  if (type === 'lol_battle' || type === 'lol_shard' || type === 'lol_aram_augments') return 'image';
+  if (type === 'ele_build') return 'text';
   return global.lolQueryOutputFormat || 'forward';
 }
 
@@ -132,7 +136,7 @@ function validateConfig(config: any): { warnings: string[]; errors: string[]; } 
   warnings.push(...validateUrlValue('查封号兼容备用 URL', config.lolBanPrimaryUrl, false));
   warnings.push(...validateUrlValue('LOL API Base', config.lolApiBaseUrl, false));
   if (!String(config.lolApiBaseUrl || '').trim()) {
-    errors.push('LOL API Base 未配置；查封号、查战绩、查合集和海符榜无法使用统一内网服务。');
+    errors.push(`LOL API Base 未配置；查封号、查战绩、查合集和${ARAM_COMMAND_NAME}无法使用统一内网服务。`);
   }
   warnings.push(...validateUrlValue('战绩查询 URL', config.lolQueryUrl, false));
   if (String(config.shardDataUrl || '').trim() || String(config.shardHeroListUrl || '').trim()) {
@@ -578,7 +582,7 @@ function buildFinalReplyPreview(type: QueryType, param: string, parsedPreview: a
   if (type === 'lol_aram_augments') {
     const hero = parsed?.hero?.title || parsed?.hero?.name || param;
     const rows = Array.isArray(parsed?.rows) ? parsed.rows.length : 0;
-    return `海符榜预览：${hero}，推荐 ${rows} 条\n输出格式：image`;
+    return `${ARAM_COMMAND_NAME}预览：${hero}，推荐 ${rows} 条\n输出格式：image`;
   }
   if (type === 'scammer') {
     const msg = parsedPreview?.msg || parsed?.message || parsed?.msg || String(body || '').slice(0, 160) || '接口已返回结果';

@@ -35,12 +35,12 @@ const BUSINESS_FAILURES: ReadonlyArray<{ code: string; notice: string; pattern: 
   {
     code: 'QUERY_INPUT_REQUIRED',
     notice: 'This command requires a valid query argument.',
-    pattern: /^(?:请输入[：:]\s*(?:查合集|海符榜)|请指定要查询的QQ号)/i
+    pattern: /^(?:请输入[：:]\s*(?:查合集|海斗|海符榜)|请指定要查询的QQ号)/i
   },
   {
     code: 'QUERY_GROUP_ONLY',
     notice: 'This command can only be used in a group.',
-    pattern: /^(?:查合集|海符榜|查封号)仅支持群聊使用/i
+    pattern: /^(?:查合集|海斗|海符榜|查封号)仅支持群聊使用/i
   },
   {
     code: 'QUERY_AUTH_EXPIRED',
@@ -50,37 +50,37 @@ const BUSINESS_FAILURES: ReadonlyArray<{ code: string; notice: string; pattern: 
   {
     code: 'QUERY_RATE_LIMITED',
     notice: 'The query is being rate-limited. Please retry later.',
-    pattern: /^(?:查询|请求|接口|上游|服务|查战绩|查封号|查合集|海符榜).{0,60}(?:限流|过于频繁|次数(?:已用完|超限|不足)|频率限制|429\b)|^(?:限流|请求过于频繁|QUERY_RATE_LIMITED|RATE_LIMITED)/i
+    pattern: /^(?:查询|请求|接口|上游|服务|查战绩|查封号|查合集|海斗|海符榜).{0,60}(?:限流|过于频繁|次数(?:已用完|超限|不足)|频率限制|429\b)|^(?:限流|请求过于频繁|QUERY_RATE_LIMITED|RATE_LIMITED)/i
   },
   {
     code: 'QUERY_TIMEOUT',
     notice: 'The query timed out before a result was available.',
-    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海符榜|查战绩|查封号|查合集).{0,80})?(?:连接超时|请求超时|响应超时|读取超时|查询超时|超时|UPSTREAM_TIMEOUT|QUERY_TIMEOUT|READ_TIMEOUT|CONNECT_TIMEOUT)/i
+    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海斗|海符榜|查战绩|查封号|查合集).{0,80})?(?:连接超时|请求超时|响应超时|读取超时|查询超时|超时|UPSTREAM_TIMEOUT|QUERY_TIMEOUT|READ_TIMEOUT|CONNECT_TIMEOUT)/i
   },
   {
     code: 'QUERY_NETWORK_ERROR',
     notice: 'The query service could not connect to its upstream provider.',
-    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海符榜).{0,80})?(?:连接失败|网络异常|网络错误|无法连接|连接被拒绝|DNS(?:解析)?失败|connection_error|ECONNREFUSED|ENOTFOUND|QUERY_NETWORK_ERROR)/i
+    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海斗|海符榜).{0,80})?(?:连接失败|网络异常|网络错误|无法连接|连接被拒绝|DNS(?:解析)?失败|connection_error|ECONNREFUSED|ENOTFOUND|QUERY_NETWORK_ERROR)/i
   },
   {
     code: 'QUERY_BAD_RESPONSE',
     notice: 'The upstream provider returned an invalid or unsupported response.',
-    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海符榜).{0,80})?(?:解析失败|返回格式错误|数据格式错误|JSON解析失败|无效响应|QUERY_BAD_RESPONSE|schema_invalid|parse_error)/i
+    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海斗|海符榜).{0,80})?(?:解析失败|返回格式错误|数据格式错误|JSON解析失败|无效响应|QUERY_BAD_RESPONSE|schema_invalid|parse_error)/i
   },
   {
     code: 'QUERY_NOT_FOUND',
     notice: 'No matching record was found for this query.',
-    pattern: /^(?:(?:查询|战绩|玩家|召唤师|英雄|封号|合集|海符榜).{0,45})?(?:未找到(?:相关|匹配)?(?:玩家|记录|数据|结果|英雄|信息)|没有找到(?:玩家|记录|数据|结果)|暂无(?:相关)?(?:数据|记录|结果)|QUERY_NOT_FOUND)/i
+    pattern: /^(?:(?:查询|战绩|玩家|召唤师|英雄|封号|合集|海斗|海符榜).{0,45})?(?:未找到(?:相关|匹配)?(?:玩家|记录|数据|结果|英雄|信息)|没有找到(?:玩家|记录|数据|结果)|暂无(?:相关)?(?:数据|记录|结果)|QUERY_NOT_FOUND)/i
   },
   {
     code: 'QUERY_UPSTREAM_UNAVAILABLE',
     notice: 'The query provider is temporarily unavailable or busy.',
-    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海符榜).{0,80})?(?:服务器繁忙|接口繁忙|服务繁忙|上游不可用|服务暂不可用|接口不可用|(?:HTTP\s*)?50[0234]\b|UPSTREAM_UNAVAILABLE|QUERY_UPSTREAM_UNAVAILABLE)/i
+    pattern: /^(?:(?:查询|请求|接口|上游|服务|服务器|战绩|合集|海斗|海符榜).{0,80})?(?:服务器繁忙|接口繁忙|服务繁忙|上游不可用|服务暂不可用|接口不可用|(?:HTTP\s*)?50[0234]\b|UPSTREAM_UNAVAILABLE|QUERY_UPSTREAM_UNAVAILABLE)/i
   },
   {
     code: 'QUERY_FAILED',
     notice: 'The query could not be completed.',
-    pattern: /^(?:查战绩|查封号|查合集|海符榜|查询|接口请求|上游请求|数据查询).{0,60}(?:失败|异常|出错|错误)[。！!]?$/i
+    pattern: /^(?:查战绩|查封号|查合集|海斗|海符榜|查询|接口请求|上游请求|数据查询).{0,60}(?:失败|异常|出错|错误)[。！!]?$/i
   }
 ];
 

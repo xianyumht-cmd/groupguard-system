@@ -300,3 +300,21 @@ Before switching code, the updater requires the running entry to be the managed 
 - A private-repository read token must be configured once unless supplied by environment.
 - WebUI status polling performs only a permission check; the destructive write probe runs only when an update is actually requested.
 - Production deployment/restart remains a separate operator action; introducing this code does not itself update either ARM host.
+
+## 2026-11-30 — ARAM augment command renamed to 海斗 with a single command-name source module
+
+### Decision
+
+The user-facing ARAM augment command is `海斗`. Its previous name `海符榜` stays accepted as a compatibility alias; incoming text that starts with the legacy name is rewritten to the canonical name in the dispatcher before registry matching, so exactly one command plugin is registered and rate-limit labels, metrics, and logs carry one name.
+
+All name comparisons go through `onebot-plugin-groupguard/src/dynamic-commands/aram_command_names.ts` (`ARAM_COMMAND_NAME`, `ARAM_COMMAND_LEGACY_NAMES`, `matchAramCommandName`, `isAramCommand`, `stripAramCommandName`, `normalizeAramCommandName`). Internal identifiers stay unchanged: command IDs `builtin.query.aram.intranet`, feature key `query.lol_aram_augments`, and intranet `feature: 'aram'`.
+
+### Reasoning
+
+The name had been hardcoded in the plugin trigger, dispatcher prefix list, legacy interaction route, rate-limit classifier, bot-role classifier, response-scene formatter, admin query tester/facade maps, manuals, poster copy, and three verifiers. Renaming only the trigger would leave the legacy route and admin tooling matching a command that no longer exists.
+
+### Consequences
+
+- `海符榜 亚索` and `海斗 亚索` both work; only the canonical name appears in replies, logs, and the admin tester.
+- Dated audit/plan documents under `docs/audits`, `docs/plans`, and `docs/contracts` keep the historical name on purpose; they record past runs, not current commands.
+- Removing the alias later is a one-line change to `ARAM_COMMAND_LEGACY_NAMES` plus the verifier expectations.
