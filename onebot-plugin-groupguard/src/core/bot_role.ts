@@ -1,3 +1,5 @@
+import { ARAM_COMMAND_NAMES } from '../dynamic-commands/aram_command_names';
+
 export type GroupGuardBotRole = 'full' | 'qa' | 'query';
 export type BotRoleIntent = 'query_like' | 'qa_like' | 'moderation_like' | 'welcome_like' | 'self_recall_like' | 'system_like' | 'unknown';
 export type BotRoleBlockSource =
@@ -91,7 +93,7 @@ export function classifyMessageIntent(rawMessage: unknown): BotRoleIntent {
     '查战绩',
     '查隐藏',
     '查合集',
-    '海符榜',
+    ...ARAM_COMMAND_NAMES,
     '查骗子',
     '举报骗子',
     '查同行',

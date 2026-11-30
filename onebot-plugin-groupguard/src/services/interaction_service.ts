@@ -5,6 +5,7 @@ import { checkFeatureGate } from '../core/feature_gate';
 import { communicationStateService } from '../core/state-services/communication_state_service';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
+import { ARAM_COMMAND_NAME, ARAM_COMMAND_NAMES, aramCommandExample, matchAramCommandName, stripAramCommandName } from '../dynamic-commands/aram_command_names';
 import { send } from '../dynamic-commands/response_capture_runtime';
 import { groupguardRepository } from '../repositories/groupguard_repository';
 import { getTarget, isAdminOrOwner, saveConfig, sendGroupScene } from '../commands/common';
@@ -31,7 +32,7 @@ const QUERY_ROLE_PREFIXES = [
   '查封号',
   '查战绩',
   '查合集',
-  '海符榜',
+  ...ARAM_COMMAND_NAMES,
   '查骗子',
   '举报骗子',
   '查同行',
@@ -522,7 +523,7 @@ function buildAramAugmentPages(data: any, query: string): string[] {
   const rows = Array.isArray(data?.rows) ? data.rows : [];
   const title = `${hero.title || query}${hero.name ? `（${hero.name}）` : ''}`;
   const lines = [
-    `🧬 海符榜：${title}`,
+    `🧬 ${ARAM_COMMAND_NAME}：${title}`,
     `模式：海克斯大乱斗`,
     `数据：GGK整理`,
     ''
@@ -1774,14 +1775,16 @@ export async function executeInteractionCommand(input: CommandExecutionContext):
     return true;
   }
 
-  if (text.startsWith('海符榜')) {
-    if (!await allowGroupFeature(input, 'query.lol_aram_augments', '本群已关闭海符榜指令')) return true;
-    const rest = text.replace('海符榜', '').trim();
+  const aramTrigger = matchAramCommandName(text);
+  if (aramTrigger) {
+    if (!await allowGroupFeature(input, 'query.lol_aram_augments', `本群已关闭${ARAM_COMMAND_NAME}指令`)) return true;
+    const rest = stripAramCommandName(text);
     if (!rest) {
-      await sendGroupScene(groupId, 'command_format_error', '请输入：海符榜 亚索', { example: '海符榜 亚索' });
+      const example = aramCommandExample();
+      await sendGroupScene(groupId, 'command_format_error', `请输入：${example}`, { example });
       return true;
     }
-    const rateCheck = checkAndConsumeQueryRate(groupId, '海符榜');
+    const rateCheck = checkAndConsumeQueryRate(groupId, ARAM_COMMAND_NAME);
     if (!rateCheck.ok) {
       await sendQueryRateLimitNotice(groupId, rateCheck);
       return true;
@@ -1792,19 +1795,19 @@ export async function executeInteractionCommand(input: CommandExecutionContext):
       return true;
     }
     await sendGroupScene(groupId, 'raw_text', `正在查询 ${rest} 的海克斯大乱斗强化符文，请稍等`);
-    runDetachedQuery('海符榜', async () => {
+    runDetachedQuery(ARAM_COMMAND_NAME, async () => {
       const imageUrl = buildAramAugmentImageUrl(baseUrl, rest);
       if (await sendLolQueryImage(groupId, imageUrl)) {
         return;
       }
       const jsonRes = await fetchJsonWithTimeout(buildAramAugmentJsonUrl(baseUrl, rest), resolveLolQueryTimeoutMs());
       if (!jsonRes.ok) {
-        await sendGroupSceneDirect(groupId, 'raw_text', `海符榜查询失败：${jsonRes.error}`);
+        await sendGroupSceneDirect(groupId, 'raw_text', `${ARAM_COMMAND_NAME}查询失败：${jsonRes.error}`);
         return;
       }
       const pages = buildAramAugmentPages(jsonRes.data, rest);
       const selfId = String((event as any).self_id || userId);
-      const forwarded = await sendForwardTextPagesDirect(groupId, selfId, '🧬 海符榜', pages);
+      const forwarded = await sendForwardTextPagesDirect(groupId, selfId, `🧬 ${ARAM_COMMAND_NAME}`, pages);
       if (!forwarded) {
         await sendGroupSceneDirect(groupId, 'raw_text', pages.join('\n\n'));
       }

@@ -13,6 +13,7 @@ import {
   type IntranetPreferredOutput
 } from '../services/intranet_query_service';
 import type { OneBotDeliveryPlan } from '../services/groupguard_query_delivery_client';
+import { ARAM_COMMAND_NAME, aramCommandExample, stripAramCommandName } from './aram_command_names';
 import { registerCommandPluginBatch } from './command_plugin_store';
 import type { CommandPlugin } from './command_runtime_plugin';
 import type {
@@ -28,7 +29,7 @@ const SHARD_COMMAND_ID = 'builtin.query.shard.intranet';
 const ARAM_COMMAND_ID = 'builtin.query.aram.intranet';
 const LOLBAN_COMMAND_ID = 'builtin.query.lolban.intranet';
 const SHARD_TRIGGER = '查合集';
-const ARAM_TRIGGER = '海符榜';
+const ARAM_TRIGGER = ARAM_COMMAND_NAME;
 const LOLBAN_TRIGGER = '查封号';
 const QUERY_PRIORITY = 90;
 const QUERY_FALLBACK_TEXT = '内网查询服务暂时不可用，请稍后再试。';
@@ -250,8 +251,8 @@ export async function executeAramIntranetQuery(
   context: UnifiedCommandExecutionContext,
   requestFn?: IntranetDeliveryRequestFn
 ): Promise<UnifiedCommandExecutionResult> {
-  const hero = String(input.rawArgument || input.cleanedText.slice(ARAM_TRIGGER.length)).trim();
-  if (!hero) return textResult('请输入：海符榜 亚索');
+  const hero = String(input.rawArgument || stripAramCommandName(input.cleanedText)).trim();
+  if (!hero) return textResult(`请输入：${aramCommandExample()}`);
   const group = validateGroupInput(input, ARAM_TRIGGER);
   if ('error' in group) return group.error;
   const baseUrl = requireBaseUrl();
@@ -268,7 +269,7 @@ export async function executeAramIntranetQuery(
       ...(requestFn ? { requestFn } : {})
     });
     const selfId = String((context.event as any).self_id || '0');
-    return buildIntranetStructuredResult(plan, group.groupId, selfId, '🧬 海符榜', '海符榜结果已生成。');
+    return buildIntranetStructuredResult(plan, group.groupId, selfId, `🧬 ${ARAM_COMMAND_NAME}`, `${ARAM_COMMAND_NAME}结果已生成。`);
   } catch (error) {
     loggingStateService.warn(`[IntranetQuery] aram request failed: ${safeErrorTag(error)}`);
     return textResult(QUERY_FALLBACK_TEXT);
@@ -408,7 +409,7 @@ export function createAramIntranetCommandPlugin(): CommandPlugin {
   return createDefinition(
     ARAM_COMMAND_ID,
     'intranet-aram-query',
-    '内网海符榜最终交付协议',
+    '内网海斗最终交付协议',
     ARAM_TRIGGER,
     'query.lol_aram_augments',
     'hero',

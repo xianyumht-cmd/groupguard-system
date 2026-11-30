@@ -15,6 +15,7 @@ async function text(relativePath: string): Promise<string> {
 
 const migratedCommands = [
   '查合集',
+  '海斗',
   '海符榜',
   '查封号',
   '查战绩',

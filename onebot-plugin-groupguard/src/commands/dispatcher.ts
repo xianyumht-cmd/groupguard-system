@@ -11,6 +11,7 @@ import { runWithDispatcherExecutionScope } from '../dynamic-commands/execution_g
 import { runBeforeMatchHooks } from '../dynamic-commands/command_plugin_interface';
 import { communicationStateService } from '../core/state-services/communication_state_service';
 import { checkAndConsumeQueryCommandRate } from '../services/query_rate_limit_service';
+import { ARAM_COMMAND_NAMES, normalizeAramCommandName } from '../dynamic-commands/aram_command_names';
 import type { DynamicCommandMatchResult } from '../dynamic-commands/types';
 
 // All command resolution must happen in dispatcher only. No exceptions.
@@ -27,7 +28,7 @@ const EXTERNAL_QUERY_TRIGGER_PREFIXES = [
   '查战绩',
   '查隐藏',
   '查合集',
-  '海符榜',
+  ...ARAM_COMMAND_NAMES,
   '查骗子',
   '举报骗子',
   '查同行',
@@ -61,7 +62,8 @@ interface CommandCandidate {
 
 function preprocessMessage(event: OneBotMessageEvent): { rawText: string; cleanedText: string; } {
   const rawText = event.raw_message || '';
-  const cleanedText = rawText.replace(/\[CQ:[^\]]+\]/g, '').trim();
+  // 海斗 的旧名（海符榜）在进入注册表匹配前统一改写，避免同一指令注册两份插件。
+  const cleanedText = normalizeAramCommandName(rawText.replace(/\[CQ:[^\]]+\]/g, '').trim());
   return { rawText, cleanedText };
 }
 

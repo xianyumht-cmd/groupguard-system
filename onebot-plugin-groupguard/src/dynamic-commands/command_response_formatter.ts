@@ -1,4 +1,5 @@
 import type { OneBotMessageEvent } from '../protocol/onebot11/types';
+import { ARAM_COMMAND_NAMES } from './aram_command_names';
 import { send } from './response_capture_runtime';
 import type { UnifiedCommandResponse } from './types';
 
@@ -6,7 +7,7 @@ function inferResponseScene(event: OneBotMessageEvent): string {
   const text = String(event.raw_message || '').replace(/\[CQ:[^\]]+\]/g, '').trim();
   if (!text) return 'raw_text';
   const queryPrefixes = [
-    '查战绩', '查封号', '查合集', '海符榜',
+    '查战绩', '查封号', '查合集', ...ARAM_COMMAND_NAMES,
     '查骗子', '举报骗子', '查同行', '举报同行',
     '查邀请', '查来源', '邀请查询', '邀请榜',
     '封号接口列表', '战绩接口状态', '战绩配置', '骗子接口状态'
