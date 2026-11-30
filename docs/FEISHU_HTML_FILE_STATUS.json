@@ -2,10 +2,10 @@
   "ok": true,
   "mode": "raw_html_file_upload",
   "source_file": "USER_MANUAL.html",
-  "source_size": 42709,
+  "source_size": 42816,
   "folder_token_suffix": "KJF5Eb",
-  "file_token": "IndUbhOQVo690YxCnr5cHQnmnVe",
-  "file_url": "https://tcnnh75d6cqg.feishu.cn/file/IndUbhOQVo690YxCnr5cHQnmnVe",
+  "file_token": "SGkTbuGvJoCx0exwczscLpkenGh",
+  "file_url": "https://tcnnh75d6cqg.feishu.cn/file/SGkTbuGvJoCx0exwczscLpkenGh",
   "public_update": {
     "api": "v2",
     "response": {
@@ -31,7 +31,7 @@
     }
   },
   "note": "Raw HTML file uploaded without conversion.",
-  "executed_at": "2026-07-27 14:00:15 +0000",
-  "source_commit": "86dd036b1639a75a43d86c3c5458d9acc7b39d7c",
-  "workflow_url": "https://github.com/xianyumht-cmd/groupguard-system/actions/runs/30272928865"
+  "executed_at": "2026-11-30 14:06:58 +0000",
+  "source_commit": "8ae3d24ea32b286c46173a68efae97d0cb7b8f77",
+  "workflow_url": "https://github.com/xianyumht-cmd/groupguard-system/actions/runs/46435334828"
 }
