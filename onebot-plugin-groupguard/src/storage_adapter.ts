@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { QueryRecord } from './services/query_delivery_observability';
 import fs from 'fs';
 import path from 'path';
@@ -402,10 +403,22 @@ export class StorageAdapter {
     }
   }
 
+  initializeUxQueryStore(): string {
+    const db = this.assertReady();
+    return this.runInTransaction(() => {
+      db.prepare('INSERT OR IGNORE INTO storage_meta(k,v) VALUES (?,?)').run('ux_identity_key', randomBytes(32).toString('hex'));
+      const row = db.prepare('SELECT v FROM storage_meta WHERE k=?').get('ux_identity_key') as { v: string };
+      // A prior runtime's pending request has an unknown delivery result.
+      db.prepare("UPDATE ux_query_requests SET record_json=json_set(record_json,'$.outcome','interrupted','$.reason','runtime_restart') WHERE json_extract(record_json,'$.outcome')='pending'").run();
+      db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
+      return row.v;
+    });
+  }
+
   insertUxQueryRecords(records: QueryRecord[], maxRows: number): void {
     const db = this.assertReady();
     this.runInTransaction(() => {
-      const insert = db.prepare('INSERT OR IGNORE INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?)');
+      const insert = db.prepare('INSERT INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?) ON CONFLICT(trace_id) DO UPDATE SET record_json=excluded.record_json WHERE json_extract(ux_query_requests.record_json,'$.outcome')='pending'');
       for (const row of records) insert.run(row.traceId, row.startedAt, JSON.stringify(row));
       db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
       db.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET ?)').run(maxRows);

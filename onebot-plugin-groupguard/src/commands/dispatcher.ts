@@ -268,6 +268,7 @@ async function notifyRateLimited(event: OneBotMessageEvent, candidate: CommandCa
 export class CommandDispatcher {
   async handle(event: OneBotMessageEvent, ctx: GroupGuardRuntimeContext): Promise<boolean> {
     const receivedAt = queryClock();
+    const uxIdentity = { groupId: event.group_id ? String(event.group_id) : undefined, eventId: String(event.message_id ?? ''), selfId: String(event.self_id ?? '') };
     await syncDynamicCommands();
     const preprocessed = preprocessMessage(event);
     if (!preprocessed.cleanedText) return false;
@@ -293,7 +294,7 @@ export class CommandDispatcher {
     }
     if (!candidates.length) {
       const query = collectedCandidates.find(shouldApplyQueryRateLimit);
-      if (query) await captureQuery(query.commandId, receivedAt, async () => { rejectQuery('access_denied'); });
+      if (query) await captureQuery(query.commandId, receivedAt, async () => { rejectQuery('access_denied'); }, undefined, uxIdentity);
       return blockedByRole;
     }
 
@@ -368,7 +369,7 @@ export class CommandDispatcher {
       return false;
     }
     };
-    return shouldApplyQueryRateLimit(selectedCandidate) ? captureQuery(selectedCandidate.commandId, receivedAt, execute) : execute();
+    return shouldApplyQueryRateLimit(selectedCandidate) ? captureQuery(selectedCandidate.commandId, receivedAt, execute, undefined, uxIdentity) : execute();
   }
 }
 

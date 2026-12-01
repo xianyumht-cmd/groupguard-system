@@ -1,4 +1,4 @@
-import { addQueryStage, queryApiStarted, queryBusiness, queryClock, queryRequestId, currentQueryTrace } from './query_delivery_observability';
+import { addQueryStage, queryApiStarted, queryBusiness, queryClock, queryRequestId, currentQueryTrace, recordApiCorrelation } from './query_delivery_observability';
 import {
   requestGroupGuardQueryDelivery,
   toOneBotDeliveryPlan,
@@ -93,6 +93,7 @@ export async function requestIntranetDelivery(
   try {
     if (envelope.feature !== feature) throw new Error('delivery_feature_mismatch');
     const plan = toOneBotDeliveryPlan(envelope);
+    recordApiCorrelation(envelope.client_request_id, envelope.request_id);
     queryBusiness(envelope.ok);
     return { envelope, plan };
   } catch (error) { queryBusiness(false); throw error; }

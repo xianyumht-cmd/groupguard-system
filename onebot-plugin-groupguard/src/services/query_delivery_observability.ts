@@ -1,14 +1,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { getBuildInfo } from '../build_info';
 import { performance } from 'node:perf_hooks';
 
 export type QueryStage = 'recognition' | 'admission' | 'query_queue' | 'api' | 'payload' | 'send_queue' | 'risk_delay' | 'token_wait' | 'onebot';
-export type QueryOutcome = 'success' | 'error_replied' | 'rejected' | 'delivery_failed' | 'no_reply' | 'unknown' | 'interrupted';
+export type QueryOutcome = 'pending' | 'success' | 'error_replied' | 'rejected' | 'delivery_failed' | 'no_reply' | 'unknown' | 'interrupted';
 type Business = 'success' | 'failure' | 'unknown';
 type Attempt = 'confirmed' | 'failed' | 'unknown';
 export interface QueryRecord {
   traceId: string;
   commandId: string;
+  groupAlias?: string;
+  build?: string;
+  apiRequestIds?: string[];
   startedAt: number;
   durationMs: number;
   admitted: boolean;
@@ -25,11 +29,17 @@ export interface QueryTrace {
   record: QueryRecord;
   started: number;
   closed: boolean;
+  persist: boolean;
 }
 const scope = new AsyncLocalStorage<QueryTrace | undefined>();
-const pending: QueryRecord[] = [];
+const pending = new Map<string, QueryRecord>();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let flushing = false;
+let flushing: Promise<void> | undefined;
+let identityKey = '';
+const seenEvents = new Map<string, number>();
+let duplicateEvents = 0;
+const DEDUP_TTL_MS = 120000;
+const MAX_SEEN_EVENTS = 10000;
 let lost = 0;
 const MAX_PENDING = 1024;
 const BATCH = 64;
@@ -37,6 +47,34 @@ const MAX_ROWS = 50000;
 export const currentQueryTrace = () => { const trace = scope.getStore(); return trace && !trace.closed ? trace : undefined; };
 export const queryRequestId = () => currentQueryTrace()?.record.traceId || randomUUID();
 export const queryClock = () => performance.now();
+export function initializeUxIdentity(key: string): void {
+  identityKey = /^[0-9a-f]{64}$/.test(key) ? key : '';
+  seenEvents.clear();
+  duplicateEvents = 0;
+}
+function alias(namespace: string, value: string): string | undefined {
+  if (!identityKey || !value) return undefined;
+  return createHmac('sha256', identityKey).update(namespace).update('\0').update(value).digest('hex').slice(0, 32);
+}
+export interface QueryEventIdentity { groupId?: string; eventId?: string; selfId?: string; }
+function duplicateEvent(event: QueryEventIdentity | undefined): boolean {
+  if (!event?.eventId) return false;
+  const key = alias('event', JSON.stringify([event.selfId || '', event.groupId || '', event.eventId]));
+  if (!key) return false;
+  const now = queryClock();
+  const previous = seenEvents.get(key);
+  if (previous !== undefined && now-previous < DEDUP_TTL_MS) { duplicateEvents++; return true; }
+  seenEvents.delete(key);
+  seenEvents.set(key, now);
+  while (seenEvents.size > MAX_SEEN_EVENTS) { const first = seenEvents.keys().next().value; if (first === undefined) break; seenEvents.delete(first); }
+  return false;
+}
+export function recordApiCorrelation(clientId: string, serverId: string): void {
+  const trace = currentQueryTrace();
+  if (!trace || clientId !== trace.record.traceId || !/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(serverId)) return;
+  const ids = trace.record.apiRequestIds ||= [];
+  if (ids.length < 16 && !ids.includes(serverId)) ids.push(serverId);
+}
 export function runWithQueryTrace<T>(trace: QueryTrace | undefined, operation: () => T): T {
   return scope.run(trace, operation);
 }
@@ -47,7 +85,10 @@ export function addQueryStage(stage: QueryStage, start: number, trace = currentQ
 }
 export function admitQuery(): void {
   const trace = currentQueryTrace();
-  if (trace && !trace.closed) trace.record.admitted = true;
+  if (trace && !trace.closed) {
+    trace.record.admitted = true;
+    if (trace.persist) enqueueRecord(trace.record);
+  }
 }
 export function rejectQuery(reason: 'rate_limited' | 'access_denied'): void {
   const trace = currentQueryTrace();
@@ -101,53 +142,63 @@ export async function observeOneBot<T>(operation: () => Promise<T>): Promise<T> 
   }
 }
 function scheduleFlush(): void {
-  if (timer || flushing || !pending.length) return;
+  if (timer || flushing || !pending.size) return;
   timer = setTimeout(() => { timer = undefined; void flushQueryRecords(); }, 250);
   timer.unref();
 }
 function enqueueRecord(record: QueryRecord): void {
-  if (pending.length >= MAX_PENDING) { lost++; return; }
-  pending.push(record);
+  if (!pending.has(record.traceId) && pending.size >= MAX_PENDING) { lost++; return; }
+  pending.set(record.traceId, { ...record, stages: { ...record.stages }, apiRequestIds: record.apiRequestIds?.slice() });
   scheduleFlush();
 }
 export async function flushQueryRecords(): Promise<void> {
-  if (flushing || !pending.length) return;
-  flushing = true;
-  try {
-    const { storageAdapter } = await import('../storage_adapter');
-    while (pending.length) {
-      const batch = pending.splice(0, BATCH);
-      try { storageAdapter.insertUxQueryRecords(batch, MAX_ROWS); }
-      catch { lost += batch.length; }
+  if (flushing) return flushing;
+  if (!pending.size) return;
+  if (timer) { clearTimeout(timer); timer = undefined; }
+  flushing = (async () => {
+    try {
+      const { storageAdapter } = await import('../storage_adapter');
+      while (pending.size) {
+        const batch = [...pending.values()].slice(0, BATCH);
+        for (const row of batch) pending.delete(row.traceId);
+        try { storageAdapter.insertUxQueryRecords(batch, MAX_ROWS); }
+        catch { lost += batch.length; }
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+    } catch {
+      lost += pending.size;
+      pending.clear();
     }
-  } catch {
-    lost += pending.length;
-    pending.length = 0;
-  } finally {
-    flushing = false;
-    scheduleFlush();
-  }
+  })();
+  try { await flushing; }
+  finally { flushing = undefined; scheduleFlush(); }
 }
 export function queryObservationHealth() {
-  return { pending: pending.length, lostSinceStart: lost, maxRows: MAX_ROWS };
+  return { pending: pending.size, lostSinceStart: lost, duplicateEvents, maxRows: MAX_ROWS, groupAliasesEnabled: Boolean(identityKey) };
 }
 export async function captureQuery<T>(
   commandId: string,
   receivedAt: number,
   operation: () => Promise<T>,
-  sink: (record: QueryRecord) => void = enqueueRecord
+  sink: (record: QueryRecord) => void = enqueueRecord,
+  event?: QueryEventIdentity
 ): Promise<T> {
+  // Deduplicate telemetry only: preserve all existing dispatch/reply behavior.
+  if (duplicateEvent(event)) return runWithQueryTrace(undefined, operation);
   const started = Math.min(queryClock(), receivedAt);
   const trace: QueryTrace = {
-    started, closed: false,
+    started, closed: false, persist: sink === enqueueRecord,
     record: {
       traceId: randomUUID(), commandId: /^[a-zA-Z0-9_.:-]{1,128}$/.test(commandId) ? commandId : 'other',
+      groupAlias: alias('group', event?.groupId || ''),
+      build: getBuildInfo().commit_sha,
       startedAt: Date.now() - Math.round(queryClock() - started), durationMs: 0,
-      admitted: false, outcome: 'unknown', business: 'unknown', reason: '', apiCalls: 0,
+      admitted: false, outcome: 'pending', business: 'unknown', reason: '', apiCalls: 0,
       confirmed: 0, failed: 0, unknown: 0, stages: {}
     }
   };
   addQueryStage('recognition', started, trace);
+  if (trace.persist) enqueueRecord(trace.record);
   let interrupted = false;
   try { return await scope.run(trace, operation); }
   catch (error) { interrupted = true; throw error; }
@@ -161,6 +212,7 @@ export async function captureQuery<T>(
     else if (row.failed || (row.admitted && row.reason)) row.outcome = 'delivery_failed';
     else if (interrupted) row.outcome = 'interrupted';
     else if (row.admitted) row.outcome = 'no_reply';
+    else row.outcome = 'unknown';
     try { sink(row); } catch { lost++; }
   }
 }
@@ -174,12 +226,12 @@ export function summarizeQueryRecords(rows: QueryRecord[]) {
     byCommand.set(row.commandId, group);
   }
   const summarize = (items: QueryRecord[]) => {
-    const admitted = items.filter(row => row.admitted);
+    const admitted = items.filter(row => row.admitted && row.outcome !== 'pending');
     const durations = admitted.map(row => row.durationMs).sort((a,b) => a-b);
     const percentile = (q: number) => durations.length ? durations[Math.ceil(durations.length*q)-1] : null;
     const success = admitted.filter(row => row.outcome === 'success').length;
     const unknown = admitted.filter(row => row.outcome === 'unknown').length;
-    return { recognized: items.length, admitted: admitted.length, success, unknown,
+    return { recognized: items.length, admitted: items.filter(row => row.admitted).length, finalizedAdmitted: admitted.length, pending: items.filter(row => row.outcome === 'pending').length, success, unknown,
       replyRate: admitted.length ? success/admitted.length : null,
       p50: percentile(.5), p95: percentile(.95), p99: percentile(.99) };
   };
@@ -189,5 +241,10 @@ export function summarizeQueryRecords(rows: QueryRecord[]) {
     entry.total += ms; entry.samples++;
   }
   const stages = Object.entries(stageTotals).map(([stage, value]) => ({ stage, averageMs: value.total / value.samples, samples: value.samples }));
-  return { ...summarize(rows), counts, stages, commands: [...byCommand].map(([commandId, items]) => ({commandId, ...summarize(items)})).sort((a,b)=>b.recognized-a.recognized) };
+  const groupBy = (key: (row: QueryRecord) => string | undefined) => {
+    const groups = new Map<string, QueryRecord[]>();
+    for (const row of rows) { const id = key(row); if (!id) continue; const items = groups.get(id) || []; items.push(row); groups.set(id, items); }
+    return [...groups].map(([id, items]) => ({id, ...summarize(items)})).sort((a,b)=>b.recognized-a.recognized);
+  };
+  return { ...summarize(rows), counts, stages, groups: groupBy(row=>row.groupAlias).slice(0,100), versions: groupBy(row=>row.build || 'unknown').slice(0,20), commands: [...byCommand].map(([commandId, items]) => ({commandId, ...summarize(items)})).sort((a,b)=>b.recognized-a.recognized) };
 }
