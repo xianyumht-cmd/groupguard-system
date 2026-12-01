@@ -280,7 +280,7 @@ export class CommandDispatcher {
       featureType: 'dynamic'
     });
     if (rawRoleBlock.blocked) {
-      loggingStateService.info(rawRoleBlock.logLine || `[CommandDispatcher] role_blocked raw=${preprocessed.cleanedText}`);
+      loggingStateService.info(rawRoleBlock.logLine || `[CommandDispatcher] role_blocked`);
       return true;
     }
 
@@ -312,7 +312,6 @@ export class CommandDispatcher {
     if (DYNAMIC_COMMAND_DEBUG) {
       loggingStateService.debug(JSON.stringify({
         stage: 'dispatcher_ranking',
-        cleanedText: preprocessed.cleanedText,
         registrySnapshotVersion: getDynamicCommandRegistrySnapshotVersion(),
         candidates: rankedCandidates.map(({ candidate, effectivePriority }) => ({
           commandId: candidate.commandId,
@@ -361,7 +360,7 @@ export class CommandDispatcher {
       }, async () => selectedCandidate.execute(event, ctx, commandContext));
       if (handled) {
         recordUserCommandFrequency(String(event.user_id || ''), selectedCandidate.commandId);
-        loggingStateService.debug(`统一调度命中: ${commandContext.commandId} (${commandContext.source}) -> ${commandContext.cleanedText}`);
+        loggingStateService.debug(`统一调度命中: ${commandContext.commandId} (${commandContext.source})`);
       }
       return handled;
     } catch (error) {

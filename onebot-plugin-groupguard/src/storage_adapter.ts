@@ -380,6 +380,7 @@ export class StorageAdapter {
   private dbPath = '';
   private lastAuditPruneAt = 0;
   private lastActionQueueEventPruneAt = 0;
+  private lastUxPruneAt = 0;
   private dataDir = '';
   private auditRetentionPolicy: AuditRetentionPolicy = { maxAgeDays: 30, maxRows: 20000 };
   private auditRetentionLogHandler: AuditRetentionLogHandler | null = null;
@@ -465,6 +466,8 @@ export class StorageAdapter {
   private pruneUxRollupsAndFeedback(): void {
     const db = this.assertReady();
     const now = Date.now();
+    if (now-this.lastUxPruneAt < 60_000) return;
+    this.lastUxPruneAt = now;
     db.prepare("DELETE FROM ux_query_rollups WHERE (resolution='hour' AND bucket_ms < ?) OR (resolution='day' AND bucket_ms < ?)").run(now - 90*86400000, now - 365*86400000);
     db.prepare('DELETE FROM ux_query_feedback WHERE created_at < ?').run(now - 90*86400000);
     db.exec('DELETE FROM ux_query_feedback WHERE rowid IN (SELECT rowid FROM ux_query_feedback ORDER BY created_at DESC LIMIT -1 OFFSET 10000)');
@@ -496,9 +499,9 @@ export class StorageAdapter {
     return this.assertReady().prepare('SELECT category,COUNT(*) AS count FROM ux_query_feedback WHERE created_at>=? GROUP BY category ORDER BY count DESC').all(sinceMs);
   }
 
-  readUxQueryRecords(sinceMs: number, limit = 50000): QueryRecord[] {
+  readUxQueryRecords(sinceMs: number, limit = 50000, untilMs = Date.now()+1): QueryRecord[] {
     const db = this.assertReady();
-    const rows = db.prepare('SELECT record_json FROM ux_query_requests WHERE started_at >= ? ORDER BY started_at DESC LIMIT ?').all(sinceMs, limit) as Array<{record_json: string}>;
+    const rows = db.prepare('SELECT record_json FROM ux_query_requests WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ?').all(sinceMs, untilMs, limit) as Array<{record_json: string}>;
     return rows.map(row => JSON.parse(row.record_json) as QueryRecord);
   }
 

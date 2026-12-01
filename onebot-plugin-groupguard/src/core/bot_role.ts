@@ -264,7 +264,7 @@ function buildBlock(role: GroupGuardBotRole, input: BotRoleBlockInput, intent: B
     intent,
     source,
     reason,
-    logLine: `bot_role_blocked role=${role} intent=${intent} rawMessage=${raw} source=${source}`
+    logLine: `bot_role_blocked role=${role} intent=${intent} source=${source}`
   };
 }
 
