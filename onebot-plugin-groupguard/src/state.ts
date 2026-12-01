@@ -1,4 +1,4 @@
-import { addQueryStage, currentQueryTrace, observeOneBot, queryClock, recordQueryDrop, runWithQueryTrace, type QueryTrace } from './services/query_delivery_observability';
+import { addQueryStage, currentQueryTrace, observeOneBot, queryClock, markQueryTime, recordQueryDrop, runWithQueryTrace, type QueryTrace } from './services/query_delivery_observability';
 // 插件全局状态管理
 import type { RuntimeLogger } from './runtime/runtime_context';
 import type { OneBotActionClient } from './protocol/onebot11/action_client';
@@ -580,6 +580,7 @@ class PluginState {
         q.push(task);
         this.groupSendQueues.set(groupId, q);
       }
+      markQueryTime('T5', task.uxTrace);
       this.kickQueueWorkers();
     });
   }
@@ -626,6 +627,7 @@ class PluginState {
   }
 
   private async processTask(task: GroupSendTask): Promise<void> {
+    markQueryTime('T6', task.uxTrace);
     addQueryStage('send_queue', task.uxQueuedAt, task.uxTrace);
     try {
       if (!task.force && this.isGroupFused(task.groupId)) {
@@ -760,7 +762,10 @@ class PluginState {
           ...Array.from(this.groupSendQueues.values()).flatMap(queue => queue.splice(0)),
         ];
         this.groupSendQueues.clear();
-        for (const task of queued) task.reject(error);
+        for (const task of queued) {
+          runWithQueryTrace(task.uxTrace, () => recordQueryDrop('shutdown'));
+          task.reject(error);
+        }
         throw error;
       }
       await new Promise(resolve => setTimeout(resolve, 10));

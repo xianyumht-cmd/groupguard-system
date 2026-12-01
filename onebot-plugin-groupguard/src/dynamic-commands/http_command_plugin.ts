@@ -1,3 +1,4 @@
+import { addQueryStage, queryApiStarted, queryBusiness, recordBusinessError } from '../services/query_delivery_observability';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import { applyHttpResponseTransformHooks } from './command_plugin_interface';
 import { isDynamicCommandSnapshotCurrent } from './command_registry';
@@ -578,8 +579,12 @@ async function executeSingleRetryAttempt(
   };
 
   try {
-    const response = await compatibleFetch(url, init);
-    const responseText = await response.text();
+    const started = queryApiStarted();
+    const { response, responseText } = await (async () => {
+      const response = await compatibleFetch(url, init);
+      const responseText = await response.text();
+      return { response, responseText };
+    })().finally(() => addQueryStage('api', started));
     if (!response.ok) {
       return buildFailureResult('http_error', `HTTP ${response.status}`);
     }
@@ -693,6 +698,8 @@ async function executeHttpDefinition(definition: DynamicCommandDefinition, input
         }
       }
 
+      queryBusiness(finalResult.ok);
+      if (!finalResult.ok) recordBusinessError(finalResult.errorType);
       if (finalResult.ok) {
         if (recoveredByRetry) {
           retryStats.totalRetryRecoveredSuccesses += 1;

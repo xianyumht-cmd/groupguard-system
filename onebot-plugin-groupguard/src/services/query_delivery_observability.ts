@@ -3,6 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { getBuildInfo } from '../build_info';
 import { performance } from 'node:perf_hooks';
 
+export type QueryMark = 'T0' | 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'T6' | 'T7' | 'T8' | 'T9';
 export type QueryStage = 'recognition' | 'admission' | 'query_queue' | 'api' | 'payload' | 'send_queue' | 'risk_delay' | 'token_wait' | 'onebot';
 export type QueryOutcome = 'pending' | 'success' | 'error_replied' | 'rejected' | 'delivery_failed' | 'no_reply' | 'unknown' | 'interrupted';
 type Business = 'success' | 'failure' | 'unknown';
@@ -13,6 +14,9 @@ export interface QueryRecord {
   groupAlias?: string;
   build?: string;
   apiRequestIds?: string[];
+  marks?: Partial<Record<QueryMark, number>>;
+  dataMode?: 'live' | 'cache' | 'snapshot' | 'stale' | 'unknown';
+  businessError?: string;
   startedAt: number;
   durationMs: number;
   admitted: boolean;
@@ -78,10 +82,42 @@ export function recordApiCorrelation(clientId: string, serverId: string): void {
 export function runWithQueryTrace<T>(trace: QueryTrace | undefined, operation: () => T): T {
   return scope.run(trace, operation);
 }
+export function markQueryTime(mark: QueryMark, trace = currentQueryTrace()): void {
+  if (!trace || trace.closed) return;
+  const marks = trace.record.marks ||= {};
+  // First start, latest finish. Never invent queue marks for direct forward paths.
+  if (['T2','T3','T4','T7','T9'].includes(mark) || marks[mark] === undefined)
+    marks[mark] = Math.max(0, queryClock() - trace.started);
+}
+export function recordQueryApiMeta(meta: Record<string, unknown>, errorCode?: unknown): void {
+  const trace = currentQueryTrace();
+  if (!trace) return;
+  const source = typeof meta.source === 'string' ? meta.source.toLowerCase() : '';
+  trace.record.dataMode = meta.stale === true ? 'stale' :
+    source === 'cache' || source === 'snapshot' || source === 'live' || source === 'stale' ? source : 'unknown';
+  if (errorCode !== undefined) recordBusinessError(errorCode);
+}
+export function recordBusinessError(code: unknown): void {
+  const trace = currentQueryTrace();
+  if (!trace) return;
+  const text = typeof code === 'string' ? code.toLowerCase() : '';
+  // Only known semantic categories are retained, never arbitrary provider text.
+  const known: Record<string,string> = {
+    upstream_timeout:'upstream_timeout', query_timeout:'upstream_timeout', timeout:'upstream_timeout',
+    timeout_hard:'timeout', timeout_soft:'timeout', upstream_unavailable:'upstream_unavailable',
+    query_upstream_unavailable:'upstream_unavailable', query_failed:'query_failed', http_error:'http_error',
+    validation_error:'validation_error', invalid_response:'invalid_response', empty_response:'empty_response',
+    permission_denied:'permission_denied', quota_exceeded:'quota_exceeded', plugin_disabled:'plugin_disabled',
+    context_unavailable:'upstream_unavailable', invalid_request:'validation_error', bad_request:'validation_error'
+  };
+  trace.record.businessError = Object.prototype.hasOwnProperty.call(known,text) ? known[text] : 'other';
+}
 export function addQueryStage(stage: QueryStage, start: number, trace = currentQueryTrace()): void {
   if (!trace || trace.closed) return;
   const ms = Math.max(0, performance.now() - start);
   trace.record.stages[stage] = (trace.record.stages[stage] || 0) + ms;
+  if (stage === 'api') markQueryTime('T2', trace);
+  if (stage === 'risk_delay') markQueryTime('T7', trace);
 }
 export function admitQuery(): void {
   const trace = currentQueryTrace();
@@ -105,7 +141,7 @@ export function queryBusiness(ok: boolean): void {
 }
 export function queryApiStarted(): number {
   const trace = currentQueryTrace();
-  if (trace && !trace.closed) trace.record.apiCalls++;
+  if (trace && !trace.closed) { trace.record.apiCalls++; markQueryTime('T1', trace); }
   return queryClock();
 }
 export function recordQueryDrop(reason: 'queue_overflow' | 'group_fused' | 'rate_limited' | 'transport_unavailable' | 'shutdown'): void {
@@ -124,6 +160,7 @@ export async function observeOneBot<T>(operation: () => Promise<T>): Promise<T> 
   const trace = currentQueryTrace();
   if (!trace || trace.closed) return operation();
   const started = queryClock();
+  markQueryTime('T8', trace);
   let outcome: Attempt = 'unknown';
   try {
     const result = await operation();
@@ -137,6 +174,7 @@ export async function observeOneBot<T>(operation: () => Promise<T>): Promise<T> 
   } finally {
     if (!trace.closed) {
       addQueryStage('onebot', started, trace);
+      markQueryTime('T9', trace);
       trace.record[outcome]++;
     }
   }
@@ -148,7 +186,7 @@ function scheduleFlush(): void {
 }
 function enqueueRecord(record: QueryRecord): void {
   if (!pending.has(record.traceId) && pending.size >= MAX_PENDING) { lost++; return; }
-  pending.set(record.traceId, { ...record, stages: { ...record.stages }, apiRequestIds: record.apiRequestIds?.slice() });
+  pending.set(record.traceId, { ...record, stages: { ...record.stages }, apiRequestIds: record.apiRequestIds?.slice(), marks: { ...record.marks } });
   scheduleFlush();
 }
 export async function flushQueryRecords(): Promise<void> {
@@ -192,6 +230,7 @@ export async function captureQuery<T>(
       traceId: randomUUID(), commandId: /^[a-zA-Z0-9_.:-]{1,128}$/.test(commandId) ? commandId : 'other',
       groupAlias: alias('group', event?.groupId || ''),
       build: getBuildInfo().commit_sha,
+      marks: { T0: 0 },
       startedAt: Date.now() - Math.round(queryClock() - started), durationMs: 0,
       admitted: false, outcome: 'pending', business: 'unknown', reason: '', apiCalls: 0,
       confirmed: 0, failed: 0, unknown: 0, stages: {}
@@ -227,7 +266,7 @@ export function summarizeQueryRecords(rows: QueryRecord[]) {
   }
   const summarize = (items: QueryRecord[]) => {
     const admitted = items.filter(row => row.admitted && row.outcome !== 'pending');
-    const durations = admitted.map(row => row.durationMs).sort((a,b) => a-b);
+    const durations = admitted.filter(row=>row.outcome !== 'interrupted').map(row => row.durationMs).sort((a,b) => a-b);
     const percentile = (q: number) => durations.length ? durations[Math.ceil(durations.length*q)-1] : null;
     const success = admitted.filter(row => row.outcome === 'success').length;
     const unknown = admitted.filter(row => row.outcome === 'unknown').length;
