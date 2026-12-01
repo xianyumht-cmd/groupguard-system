@@ -124,6 +124,9 @@ try {
 
   const unauthorizedLive = await fetchWithStartupRetry(`${baseUrl}/api/livez`);
   assert.equal(unauthorizedLive.status, 401);
+  assert.equal((await fetch(`${baseUrl}/api/ux/overview`)).status,401);
+  assert.equal((await fetch(`${baseUrl}/ux.html`)).status,401);
+  assert.equal((await fetch(`${baseUrl}/api/ux/feedback`,{method:'POST'})).status,401);
   const unauthorizedReady = await fetch(`${baseUrl}/api/readyz`);
   assert.equal(unauthorizedReady.status, 401);
   const queryTokenApi = await fetch(`${baseUrl}/api/livez?token=${encodeURIComponent(token)}`, { redirect: 'manual' });
@@ -144,6 +147,8 @@ try {
   assert.equal(isAdminSessionTokenValid(sessionValue, token), true);
   assert.equal(isAdminSessionTokenValid(sessionValue, `${token}-rotated`), false, 'master-token rotation must invalidate existing sessions');
 
+  assert.equal((await fetch(`${baseUrl}/ux.html`,{headers:{cookie}})).status,200);
+  assert.equal((await fetch(`${baseUrl}/api/ux/feedback`,{method:'POST',headers:{cookie,origin:'https://attacker.example'}})).status,403);
   const cookieLive = await fetch(`${baseUrl}/api/livez`, { headers: { cookie } });
   assert.equal(cookieLive.status, 200);
 

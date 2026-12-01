@@ -256,7 +256,6 @@ function resolveIntent(input: BotRoleBlockInput): BotRoleIntent {
 }
 
 function buildBlock(role: GroupGuardBotRole, input: BotRoleBlockInput, intent: BotRoleIntent, reason: string): BotRoleBlockResult {
-  const raw = String(input.rawMessage || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const source = String(input.source || 'unknown');
   return {
     blocked: true,
