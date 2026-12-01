@@ -1,0 +1,35 @@
+name: Verify UX release dependency upgrade
+on:
+  push:
+    branches: [feat/gg-ux-observability-20261202]
+    paths:
+      - '.github/workflows/ux-dependency-check.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: onebot-plugin-groupguard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve audited dependency candidates without installing scripts
+        run: npm install --package-lock-only --ignore-scripts --save-exact jimp@1.7.0 undici@7.30.1
+      - name: Audit proposed dependency graph
+        run: npm audit --omit=dev --audit-level=high
+      - name: Emit only dependency manifest and lockfile for review
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          for (const file of ['package.json','package-lock.json']) {
+            const data = fs.readFileSync(file).toString('base64');
+            for (let i=0;i<data.length;i+=1500) console.log('UXLOCK:'+file+':'+i+':'+data.slice(i,i+1500));
+            console.log('UXLOCKEND:'+file+':'+data.length);
+          }
+          NODE
+      - name: Install and validate candidate
+        run: npm ci && npm test
