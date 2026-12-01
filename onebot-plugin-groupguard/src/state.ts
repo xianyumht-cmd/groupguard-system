@@ -1,3 +1,4 @@
+import { addQueryStage, currentQueryTrace, observeOneBot, queryClock, recordQueryDrop, runWithQueryTrace, type QueryTrace } from './services/query_delivery_observability';
 // 插件全局状态管理
 import type { RuntimeLogger } from './runtime/runtime_context';
 import type { OneBotActionClient } from './protocol/onebot11/action_client';
@@ -22,6 +23,8 @@ interface LogEntry {
 }
 
 interface GroupSendTask {
+  uxTrace?: QueryTrace;
+  uxQueuedAt: number;
   groupId: string;
   message: any[];
   force: boolean;
@@ -483,6 +486,7 @@ class PluginState {
   }
 
   private settleDroppedGroupTask(task: GroupSendTask, reason: string): void {
+    recordQueryDrop('queue_overflow');
     this.recordBotSendEvent({
       groupId: task.groupId,
       scene: task.scene,
@@ -534,7 +538,7 @@ class PluginState {
   }
 
   private enqueueGroupTask(groupId: string, message: any[], options?: { force?: boolean; requireDelivery?: boolean; applyTemplate?: boolean; scene?: string; templateApplied?: boolean; suffixApplied?: boolean; suffixMode?: string; }): Promise<void> {
-    if (!this.acceptingSends) return Promise.reject(new Error('group_send_shutting_down'));
+    if (!this.acceptingSends) { recordQueryDrop('shutdown'); return Promise.reject(new Error('group_send_shutting_down')); }
     if (!this.actions) {
       return options?.requireDelivery
         ? Promise.reject(new Error('group_send_transport_unavailable'))
@@ -550,6 +554,8 @@ class PluginState {
         applyTemplate: options?.applyTemplate !== false,
         scene: options?.scene || 'raw_text',
         queuedAt: Date.now(),
+        uxTrace: currentQueryTrace(),
+        uxQueuedAt: queryClock(),
         templateApplied: options?.templateApplied === true,
         suffixApplied: options?.suffixApplied === true,
         suffixMode: options?.suffixMode || '',
@@ -610,7 +616,7 @@ class PluginState {
       const task = this.pickNextTask();
       if (!task) return;
       this.activeWorkers += 1;
-      this.processTask(task)
+      runWithQueryTrace(task.uxTrace, () => this.processTask(task))
         .catch(err => this.log('error', `队列发送异常: ${err}`))
         .finally(() => {
           this.activeWorkers = Math.max(0, this.activeWorkers - 1);
@@ -620,6 +626,7 @@ class PluginState {
   }
 
   private async processTask(task: GroupSendTask): Promise<void> {
+    addQueryStage('send_queue', task.uxQueuedAt, task.uxTrace);
     try {
       if (!task.force && this.isGroupFused(task.groupId)) {
         if (await this.sendGroupForwardFallback(task, 'group_send_fused')) {
@@ -643,12 +650,17 @@ class PluginState {
           reason: 'group_send_fused',
           createdAt: Date.now()
         });
+        recordQueryDrop('group_fused');
         if (task.requireDelivery) task.reject(new Error('group_send_not_delivered:group_send_fused'));
         else task.resolve();
         return;
       }
+      const riskStarted = queryClock();
       const randomDelayMs = await this.randomSleep(task.groupId, task.scene);
+      addQueryStage('risk_delay', riskStarted);
+      const tokenStarted = queryClock();
       const canSend = await this.acquireToken();
+      addQueryStage('token_wait', tokenStarted);
       if (!canSend) {
         if (await this.sendGroupForwardFallback(task, 'send_rate_limited', randomDelayMs)) {
           task.resolve();
@@ -671,6 +683,7 @@ class PluginState {
           reason: 'send_rate_limited',
           createdAt: Date.now()
         });
+        recordQueryDrop('rate_limited');
         if (task.requireDelivery) task.reject(new Error('group_send_not_delivered:send_rate_limited'));
         else task.resolve();
         return;
@@ -722,10 +735,10 @@ class PluginState {
 
   private async sendGroupMessageRaw(groupId: string, message: any[]): Promise<{ messageId: string; sentAt: number; selfRecallDueAt: number; }> {
     if (!this.actions) throw new Error('group_send_transport_unavailable');
-    const res = await this.actions.call('send_group_msg', {
+    const res = await observeOneBot(() => this.actions!.call('send_group_msg', {
       group_id: groupId,
       message
-    } as never) as { message_id?: number | string };
+    } as never)) as { message_id?: number | string };
     const messageId = this.extractSendMessageId(res);
     this.debug(`[SelfRecall] message_sent groupId=${groupId} msgId=${messageId || 'missing'}`);
     const selfRecallDueAt = this.scheduleSelfRecall(groupId, messageId, 'send_group_msg');
@@ -760,7 +773,7 @@ class PluginState {
     const settings = this.getGlobalSettings();
     if (settings.botAntiRiskLimitFallbackMode !== 'forward') return false;
     try {
-      const res = await this.actions.call('send_group_forward_msg', {
+      const res = await observeOneBot(() => this.actions!.call('send_group_forward_msg', {
         group_id: task.groupId,
         messages: [{
           type: 'node',
@@ -770,7 +783,7 @@ class PluginState {
             content: task.message
           }
         }]
-      } as never) as { message_id?: number | string };
+      } as never)) as { message_id?: number | string };
       this.log('warn', `forward_send_direct source=send_queue_fallback group=${task.groupId} reason=${reason}`);
       const messageId = this.extractSendMessageId(res);
       const sentAt = Date.now();
@@ -919,10 +932,10 @@ class PluginState {
     const outgoingMessage = this.packageOutgoingMessage('', scene, [{ type: 'text', data: { text: finalContent } }], 'private');
 
     try {
-      await this.actions.call('send_private_msg', {
+      await observeOneBot(() => this.actions!.call('send_private_msg', {
         user_id: userId,
         message: outgoingMessage
-      } as never);
+      } as never));
     } catch (e) {
       this.log('error', `发送私聊消息失败: ${e}`);
       if (options?.requireDelivery) throw e;
@@ -960,6 +973,9 @@ class PluginState {
     }
 
     try {
+      if (['send_group_msg', 'send_group_forward_msg', 'send_private_msg'].includes(action)) {
+        return await observeOneBot(() => this.actions!.call(action, params as never));
+      }
       return await this.actions.call(action, params as never);
     } catch (e: any) {
       const errMsg = String(e);

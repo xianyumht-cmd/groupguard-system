@@ -236,9 +236,7 @@ function recordExecution(input: {
     type: input.finalResult.ok ? 'success' : 'failure',
     latency: input.latencyMs,
     errorType: input.finalResult.ok ? undefined : input.finalResult.errorType,
-    timestamp: new Date().toISOString(),
-    rawMessage: input.rawMessage,
-    detail: input.detail
+    timestamp: new Date().toISOString()
   });
 }
 
@@ -257,6 +255,7 @@ export async function executeDynamicCommand(
       cleanedText: commandContext.cleanedText,
       source: commandContext.source
     };
+    let executionRecorded = false;
     try {
       const input = buildNormalizedInput(matched, event, commandContext);
       const roleBlock = shouldBlockByBotRole({
@@ -303,6 +302,7 @@ export async function executeDynamicCommand(
         rawMessage,
         detail: finalResult.ok ? undefined : finalResult.message
       });
+      executionRecorded = true;
       logPluginEngineEvent(primaryResult.ok ? 'info' : 'warn', {
         event: 'plugin_execution_result',
         commandId: matched.command.id,
@@ -348,7 +348,7 @@ export async function executeDynamicCommand(
         errorType: 'http_error',
         message: String(error)
       };
-      recordExecution({
+      if (!executionRecorded) recordExecution({
         pluginId: matched.command.id,
         commandId: matched.command.id,
         finalResult,

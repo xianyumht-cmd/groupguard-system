@@ -1,3 +1,4 @@
+import type { QueryRecord } from './services/query_delivery_observability';
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
@@ -40,6 +41,8 @@ PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS storage_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS ux_query_requests (trace_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, record_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_ux_query_requests_started ON ux_query_requests(started_at);
 CREATE TABLE IF NOT EXISTS group_config (group_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS group_qa (group_id TEXT NOT NULL, keyword TEXT NOT NULL, mode TEXT NOT NULL, reply TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (group_id, keyword, mode));
 CREATE TABLE IF NOT EXISTS activity (group_id TEXT NOT NULL, user_id TEXT NOT NULL, msg_count INTEGER NOT NULL DEFAULT 0, last_active INTEGER NOT NULL DEFAULT 0, msg_count_today INTEGER NOT NULL DEFAULT 0, last_active_day TEXT NOT NULL DEFAULT '', PRIMARY KEY (group_id, user_id));
@@ -397,6 +400,22 @@ export class StorageAdapter {
       this.dbPath = '';
       this.dataDir = '';
     }
+  }
+
+  insertUxQueryRecords(records: QueryRecord[], maxRows: number): void {
+    const db = this.assertReady();
+    this.runInTransaction(() => {
+      const insert = db.prepare('INSERT OR IGNORE INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?)');
+      for (const row of records) insert.run(row.traceId, row.startedAt, JSON.stringify(row));
+      db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
+      db.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET ?)').run(maxRows);
+    });
+  }
+
+  readUxQueryRecords(sinceMs: number, limit = 50000): QueryRecord[] {
+    const db = this.assertReady();
+    const rows = db.prepare('SELECT record_json FROM ux_query_requests WHERE started_at >= ? ORDER BY started_at DESC LIMIT ?').all(sinceMs, limit) as Array<{record_json: string}>;
+    return rows.map(row => JSON.parse(row.record_json) as QueryRecord);
   }
 
   private assertReady(): SqliteDb {
