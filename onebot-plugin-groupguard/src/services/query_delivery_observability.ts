@@ -17,6 +17,7 @@ export interface QueryRecord {
   marks?: Partial<Record<QueryMark, number>>;
   dataMode?: 'live' | 'cache' | 'snapshot' | 'stale' | 'unknown';
   businessError?: string;
+  apiTiming?: Partial<Record<'query_ms' | 'render_ms' | 'delivery_prepare_ms' | 'api_total_ms', number>>;
   startedAt: number;
   durationMs: number;
   admitted: boolean;
@@ -95,6 +96,17 @@ export function recordQueryApiMeta(meta: Record<string, unknown>, errorCode?: un
   const source = typeof meta.source === 'string' ? meta.source.toLowerCase() : '';
   trace.record.dataMode = meta.stale === true ? 'stale' :
     source === 'cache' || source === 'snapshot' || source === 'live' || source === 'stale' ? source : 'unknown';
+  const timing = meta.timing;
+  if (timing && typeof timing === 'object' && !Array.isArray(timing)) {
+    const values = timing as Record<string, unknown>;
+    for (const key of ['query_ms', 'render_ms', 'delivery_prepare_ms', 'api_total_ms'] as const) {
+      const ms = values[key];
+      if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= 600000) {
+        const target = trace.record.apiTiming ||= {};
+        target[key] = (target[key] || 0) + ms;
+      }
+    }
+  }
   if (errorCode !== undefined) recordBusinessError(errorCode);
 }
 export function recordBusinessError(code: unknown): void {
@@ -186,7 +198,7 @@ function scheduleFlush(): void {
 }
 function enqueueRecord(record: QueryRecord): void {
   if (!pending.has(record.traceId) && pending.size >= MAX_PENDING) { lost++; return; }
-  pending.set(record.traceId, { ...record, stages: { ...record.stages }, apiRequestIds: record.apiRequestIds?.slice(), marks: { ...record.marks } });
+  pending.set(record.traceId, { ...record, stages: { ...record.stages }, apiRequestIds: record.apiRequestIds?.slice(), apiTiming: record.apiTiming ? {...record.apiTiming} : undefined, marks: { ...record.marks } });
   scheduleFlush();
 }
 export async function flushQueryRecords(): Promise<void> {

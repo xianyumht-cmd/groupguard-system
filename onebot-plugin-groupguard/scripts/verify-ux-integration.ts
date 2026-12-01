@@ -8,7 +8,7 @@ import { configStateService } from '../src/core/state-services/config_state_serv
 import { send } from '../src/dynamic-commands/response_capture_runtime.ts';
 import { pluginState } from '../src/state.ts';
 import { storageAdapter } from '../src/storage_adapter.ts';
-import { captureQuery, admitQuery, queryBusiness, queryClock, initializeUxIdentity, type QueryRecord } from '../src/services/query_delivery_observability.ts';
+import { captureQuery, admitQuery, queryBusiness, queryClock, initializeUxIdentity, recordQueryApiMeta, type QueryRecord } from '../src/services/query_delivery_observability.ts';
 import { detectUxIssues } from '../src/services/query_ux_analysis.ts';
 import { getUxOverview, renderUxPage } from '../src/standalone/admin/ux_page.ts';
 
@@ -45,12 +45,15 @@ try {
   });
   const blocker=deliver('blocker');
   await started;
-  const queued=captureQuery('builtin.query.battle',queryClock(),async()=>{admitQuery();queryBusiness(true);await deliver('normal');},sink);
+  const queued=captureQuery('builtin.query.battle',queryClock(),async()=>{admitQuery();queryBusiness(true);recordQueryApiMeta({source:'cache',timing:{query_ms:12,render_ms:5,delivery_prepare_ms:-1,api_total_ms:Infinity,secret:'do-not-store'}});await deliver('normal');},sink);
   await new Promise<void>(resolve=>setTimeout(resolve,20));
   releaseFirst();
   await Promise.all([blocker,queued]);
   const success=rows[0];
   assert.equal(success.outcome,'success');
+  assert.deepEqual(success.apiTiming,{query_ms:12,render_ms:5});
+  assert.equal(success.dataMode,'cache');
+  assert.ok(!JSON.stringify(success).includes('do-not-store'));
   for(const mark of ['T4','T5','T6','T7','T8','T9'] as const) assert.ok(success.marks?.[mark]!==undefined,mark+' missing');
   assert.ok((success.marks?.T6||0)>(success.marks?.T5||0),'queued worker wait must be observable');
   assert.ok((success.stages.send_queue||0)>0);

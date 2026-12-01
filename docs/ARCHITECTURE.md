@@ -1,5 +1,11 @@
 # GroupGuard Architecture
 
+## Query experience observability (GG-UX-001)
+
+One dispatcher-recognized query owns a random trace UUID via AsyncLocalStorage. Queue tasks carry the same trace; T0–T9 marks are local monotonic offsets and repeated attempts accumulate measured phase durations. Direct forward sends have no fabricated queue marks. OneBot confirmation requires a message ID; timeout/disconnect remains unknown, not proof of failed delivery or reading. Business success and delivery confirmation are separate. The API client correlates matching echoed client UUID and valid server request UUID; optional meta.timing numeric fields query_ms, render_ms, delivery_prepare_ms, api_total_ms are finite bounded milliseconds, with missing fields absent. They are not added to GroupGuard end-to-end duration.
+
+SQLite persists pending and terminal records, idempotent terminal rollups, hourly/day retention, feedback and a per-install HMAC group key. No raw user/group identity or query content in the new dataset. Event dedup is bounded, per-process, telemetry-only. The authenticated /ux.html and /api/ux endpoints expose aggregate metrics and sanitized evidence; local rules produce candidate tasks only, never automatic code/deploy changes. Existing upstream source-health snapshot is a distinct observation, not a user request counter.
+
 ## Group-aware self-recall lifecycle
 
 Self-recall is part of the existing configuration inheritance model, not a separate notification-group schema. Runtime resolves `global.selfRecall` plus the active sparse group overlay through the canonical effective-config resolver. The WebUI may render inherited mode/delay values for convenience, but those effective values are not automatically persisted as group ownership.

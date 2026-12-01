@@ -1,5 +1,9 @@
 # GroupGuard Decisions
 
+## 2026-12-02 — Lightweight query experience telemetry
+
+Reuse SQLite, existing WebUI authorization and send queue; do not introduce a metrics daemon or reduce risk-control delays. Keep business success, confirmed delivery, unknown and no reply distinct. Retain bounded raw detail and longer rollups, HMAC group aliases, enumerated feedback and deterministic issue candidates rather than sending private logs to a model. Optional cross-service timing is allowlisted; absent upstream stages stay absent. Production dependency security gates remain mandatory.
+
 ## 2026-10-19 — Preserve error identity when output translation is unavailable
 
 ### Decision

@@ -1,10 +1,12 @@
-## GG-UX-001 — in progress (not released)
-
-The current task branch `feat/gg-ux-observability-20261202` / PR #99 is a fresh-main implementation of query lifecycle observability; historical PR #56 is not merged. Query outcomes, timing, bounded SQLite rows and the authenticated experience overview are implemented on the candidate branch. CI, runtime verification, upstream stage coverage, long-term rollups, group analysis, feedback and AI workflow are not yet closed. The current production version is unchanged. Existing main dependency-audit and release workflow failures remain release gates.
-
 # GroupGuard Project State
 
-Updated: 2026-10-19
+Updated: 2026-12-02
+
+## GG-UX-001 (2026-12-02) — release candidate, PR #99
+
+Fresh-main implementation replaces the need to merge historical PR #56. The candidate implements T0–T9 lifecycle tracing, actual OneBot confirmation, bounded SQLite persistence/recovery and rollups, HMAC group aliases, authenticated experience dashboard, structured feedback, version comparisons, deterministic issue detection and privacy-safe JSON task evidence export. Production dependency audit was repaired using a registry-generated lockfile (Jimp 1.7.0, undici 7.30.1); full CI/build/browser acceptance passed at candidate commit 1196b46105e2ba0567185f65d0ccbed4ea327873. Subsequent changes require their own exact-head verification. Main push build and unexpired self-update artifact, not this document, establish release readiness.
+
+Limitations: T0 is dispatcher entry rather than transport receipt; unmatched chat is not collected. The current upstream does not expose per-request internal queue/account/render timings; optional allowlisted API timing metadata is supported without requiring upstream upgrades. Rule-based issue detection/export is not autonomous LLM execution or automatic task creation. Feedback is administrator-entered classification, not a direct QQ satisfaction/read signal. ARM resource measurements and live host identity require separate verification. No production deployment authorized or performed in this task.
 
 ## Current translation-fallback change (2026-10-19)
 
@@ -30,7 +32,7 @@ Do not automatically reopen completed findings from old chat notes. Start future
 - Branch: `main`.
 - Phase-closeout PR #94 merged as `8e8cc4703265734505af93e694e2768c78484782` and added the canonical `docs/AI_CONTEXT.md` plus this compressed current-state record.
 - No GitHub Actions runs were triggered for exact docs-only merge `8e8cc470...`.
-- Latest accepted runtime/artifact commit remains `ca40e3159b374589bdf3403b2030bd773b1ce5d2` (PR #93 / GG-AUD-006).
+- Historical September accepted runtime/artifact commit was `ca40e3159b374589bdf3403b2030bd773b1ce5d2` (PR #93 / GG-AUD-006).
 - Plugin release #203 created metadata-only child `e21535728a9a3e8a47020a6af9f06d7efd0b3c41`; it changes only `plugin.json.updateTime`.
 
 Exact-main verification for `ca40e315...` succeeded:
