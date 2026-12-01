@@ -418,7 +418,7 @@ export class StorageAdapter {
   insertUxQueryRecords(records: QueryRecord[], maxRows: number): void {
     const db = this.assertReady();
     this.runInTransaction(() => {
-      const insert = db.prepare('INSERT INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?) ON CONFLICT(trace_id) DO UPDATE SET record_json=excluded.record_json WHERE json_extract(ux_query_requests.record_json,'$.outcome')='pending'');
+      const insert = db.prepare("INSERT INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?) ON CONFLICT(trace_id) DO UPDATE SET record_json=excluded.record_json WHERE json_extract(ux_query_requests.record_json,'$.outcome')='pending'");
       for (const row of records) insert.run(row.traceId, row.startedAt, JSON.stringify(row));
       db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
       db.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET ?)').run(maxRows);

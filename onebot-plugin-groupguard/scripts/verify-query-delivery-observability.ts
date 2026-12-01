@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { captureQuery, admitQuery, rejectQuery, queryBusiness, observeOneBot, queryRequestId, queryClock, runWithQueryTrace, currentQueryTrace, summarizeQueryRecords, type QueryRecord } from '../src/services/query_delivery_observability';
+import { captureQuery, admitQuery, rejectQuery, queryBusiness, observeOneBot, queryRequestId, queryClock, runWithQueryTrace, currentQueryTrace, summarizeQueryRecords, initializeUxIdentity, type QueryRecord } from '../src/services/query_delivery_observability';
 const rows: QueryRecord[] = [];
 const sink = (r: QueryRecord) => rows.push(r);
 await Promise.all([
@@ -35,4 +35,15 @@ assert.equal(rows.find(r=>r.commandId.endsWith('.ban'))?.outcome, 'rejected');
 assert.equal(rows.find(r=>r.commandId.endsWith('.no_reply'))?.outcome, 'no_reply');
 assert.equal(summarizeQueryRecords(rows).replyRate, .25);
 assert.equal(summarizeQueryRecords([]).replyRate, null);
+initializeUxIdentity('a'.repeat(64));
+const event = { groupId:'raw-group-123', eventId:'raw-message-234', selfId:'raw-bot-345' };
+let executions=0;
+await captureQuery('builtin.query.dedup', queryClock(), async()=>{ executions++; admitQuery(); }, sink, event);
+await captureQuery('builtin.query.dedup', queryClock(), async()=>{ executions++; }, sink, event);
+assert.equal(executions,2,'telemetry dedup must not change behavior');
+assert.equal(rows.filter(r=>r.commandId.endsWith('.dedup')).length,1);
+const groupRow=rows.find(r=>r.commandId.endsWith('.dedup'))!;
+assert.match(groupRow.groupAlias!,/^[0-9a-f]{32}$/);
+assert.ok(!JSON.stringify(groupRow).includes('raw-group-123'));
+initializeUxIdentity('');
 console.log('query delivery observability tests passed');
