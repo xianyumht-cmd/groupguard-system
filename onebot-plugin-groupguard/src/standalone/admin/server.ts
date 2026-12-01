@@ -1,4 +1,4 @@
-import { renderUxPage, getUxOverview } from './ux_page';
+import { renderUxPage, getUxOverview, saveUxFeedback } from './ux_page';
 import http, { type Server } from 'http';
 import fs from 'fs';
 import path from 'node:path';
@@ -163,6 +163,16 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
 
       if (req.method === 'GET' && url.pathname === '/ux.html') {
         send(res, 200, applyWebUiTheme(renderUxPage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/ux/feedback') {
+        const input = JSON.parse(await readBody(req, 4096) || '{}');
+        if (!input || typeof input.traceId !== 'string' || typeof input.category !== 'string' ||
+            !saveUxFeedback(input.traceId,input.category)) {
+          sendJson(res, 400, { ok:false, error:'invalid_feedback_or_request' });
+          return;
+        }
+        sendJson(res,200,{ok:true});
         return;
       }
       if (req.method === 'GET' && url.pathname === '/api/ux/overview') {
