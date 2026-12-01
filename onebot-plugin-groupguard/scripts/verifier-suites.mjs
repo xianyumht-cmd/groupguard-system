@@ -1,4 +1,6 @@
 const sharedBuildTail = Object.freeze([
+  'verify:query-delivery-observability',
+  'verify:ux-integration',
   'verify:intranet-shard-command',
   'verify:all-query-fast-migration',
   'verify:intranet-battle-command',
@@ -50,7 +52,9 @@ export const verifierSuites = Object.freeze({
     'verify:core-stability',
     'verify:query-contracts',
     'verify:groupguard-delivery-contract',
-    'verify:intranet-shard-command',
+    'verify:query-delivery-observability',
+  'verify:ux-integration',
+  'verify:intranet-shard-command',
     'verify:all-query-fast-migration',
     'verify:intranet-battle-command',
     'verify:hidden-retired',

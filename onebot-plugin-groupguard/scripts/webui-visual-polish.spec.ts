@@ -2,6 +2,7 @@ import http, { type Server } from 'node:http';
 import { test, expect } from '@playwright/test';
 import { applyWebUiTheme } from '../src/standalone/admin/webui_theme.ts';
 import { renderHomePage } from '../src/standalone/admin/static_page.ts';
+import { renderUxPage } from '../src/standalone/admin/ux_page.ts';
 import { renderQaPage } from '../src/standalone/admin/qa_page.ts';
 import { renderGroupFileMirrorPage } from '../src/standalone/admin/group_file_mirror_page.ts';
 
@@ -19,10 +20,17 @@ function mainPage(): string {
 const html: Record<string, string> = {
   '/': applyWebUiTheme(mainPage()),
   '/qa.html': applyWebUiTheme(renderQaPage()),
+  '/ux.html': applyWebUiTheme(renderUxPage()),
   '/group-file-mirror.html': applyWebUiTheme(renderGroupFileMirrorPage()),
 };
 
 function payload(pathname: string): unknown {
+  if (pathname === '/api/ux/feedback') return {ok:true};
+  if (pathname === '/api/ux/overview') return {
+    build:'test-build', recognized:1, admitted:1, pending:0, replyRate:1, p50:125, p95:125, p99:125, unknown:0,
+    health:{lostSinceStart:0,duplicateEvents:0}, counts:{success:1}, commands:[], groups:[], versions:[], stages:[], trend:[], feedback:[], issues:[],
+    recent:[], recentSuccess:[{traceId:'test-trace',commandId:'builtin.query.battle',outcome:'success',startedAt:1700000000000,durationMs:125,marks:{T0:0,T9:125}}]
+  };
   if (pathname === '/api/readyz') return { ok: true, ready: true };
   if (pathname === '/api/status') return {
     ok: true,
@@ -78,8 +86,7 @@ test('status details are operator-friendly and notice behaves as a toast', async
   await expect(page.locator('#statusBox')).toContainText('配置 正常');
   await expect(page.locator('#statusBox')).not.toContainText('{"connected"');
   await expect(page.locator('[data-tab="status"]')).toHaveText('运行概览');
-  const noticePosition = await page.locator('#notice').evaluate((element) => getComputedStyle(element).position);
-  expect(noticePosition).toBe('fixed');
+  await expect(page.locator('#notice')).toHaveCSS('position','fixed');
   await page.screenshot({ path: test.info().outputPath('desktop-home-polished.png'), fullPage: true });
 });
 
@@ -110,4 +117,25 @@ test('closed mobile layout is stable and the compact topbar does not wrap', asyn
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
   await page.screenshot({ path: test.info().outputPath('mobile-qa-closed-polished.png'), fullPage: true });
+});
+
+
+test('UX page shows live-shaped metrics, switches windows, opens trace and saves structured feedback', async ({page}) => {
+  await page.setViewportSize({width:1280,height:900});
+  await page.goto(`${origin}/ux.html?token=${TOKEN}`,{waitUntil:'domcontentloaded'});
+  await expect(page.locator('#uxNotice')).toContainText('test-build');
+  await expect(page.locator('#uxMetrics')).toContainText('100.0%');
+  const requested=page.waitForRequest(request=>request.url().includes('/api/ux/overview?hours=168'));
+  await page.locator('[data-ux-hours="168"]').click();
+  await requested;
+  await expect(page.locator('#uxNotice')).toContainText('test-build');
+  await page.locator('#uxSuccessOnly').click();
+  await page.locator('#uxRecent button').click();
+  await expect(page.locator('#uxDetail')).toContainText('test-trace');
+  await page.locator('#uxFeedbackCategory').selectOption('slow');
+  const sent=page.waitForRequest(request=>request.url().includes('/api/ux/feedback') && request.method()==='POST');
+  await page.locator('#uxFeedbackButton').click();
+  expect((await sent).postDataJSON()).toEqual({traceId:'test-trace',category:'slow'});
+  await expect(page.locator('#uxFeedbackStatus')).toContainText('已标记');
+  await page.screenshot({path:test.info().outputPath('desktop-ux.png'),fullPage:true});
 });

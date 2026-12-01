@@ -101,12 +101,8 @@ function ensureStoreLoaded(): void {
     for (const [errorType, count] of Object.entries(parsed.errorMetrics || {})) {
       errorMetrics.set(errorType, Number(count || 0));
     }
-    for (const [commandId, usage] of Object.entries(parsed.userUsage || {})) {
-      userUsage.set(commandId, new Map(Object.entries(usage).map(([userId, count]) => [userId, Number(count || 0)])));
-    }
-    for (const [commandId, usage] of Object.entries(parsed.groupUsage || {})) {
-      groupUsage.set(commandId, new Map(Object.entries(usage).map(([groupId, count]) => [groupId, Number(count || 0)])));
-    }
+    // Legacy raw user/group rankings are intentionally not imported into telemetry.
+    if (Object.keys(parsed.userUsage || {}).length || Object.keys(parsed.groupUsage || {}).length) schedulePersist();
   } catch (error) {
     loggingStateService.warn(`[RuntimeObservability] failed to load metrics store: ${error}`);
   }
@@ -124,16 +120,12 @@ function schedulePersist(): void {
           pluginMetrics: Object.fromEntries(pluginMetrics.entries()),
           commandMetrics: Object.fromEntries(commandMetrics.entries()),
           errorMetrics: Object.fromEntries(errorMetrics.entries()),
-          userUsage: Object.fromEntries(Array.from(userUsage.entries()).map(([commandId, usage]) => [
-            commandId,
-            Object.fromEntries(usage.entries())
-          ])),
-          groupUsage: Object.fromEntries(Array.from(groupUsage.entries()).map(([commandId, usage]) => [
-            commandId,
-            Object.fromEntries(usage.entries())
-          ]))
+          userUsage: {},
+          groupUsage: {}
         };
-        await fsp.writeFile(OBSERVABILITY_STORE_PATH, JSON.stringify(payload, null, 2), 'utf8');
+        const tempPath = OBSERVABILITY_STORE_PATH + '.tmp';
+        await fsp.writeFile(tempPath, JSON.stringify(payload, null, 2), 'utf8');
+        await fsp.rename(tempPath, OBSERVABILITY_STORE_PATH);
       } catch (error) {
         loggingStateService.warn(`[RuntimeObservability] failed to persist metrics store: ${error}`);
       }
@@ -226,8 +218,7 @@ export function recordCommandExecutionMetric(input: {
     pluginMetric.errorCounts[input.errorType] = (pluginMetric.errorCounts[input.errorType] || 0) + 1;
     errorMetrics.set(input.errorType, (errorMetrics.get(input.errorType) || 0) + 1);
   }
-  incrementUsage(userUsage, input.commandId, input.userId);
-  incrementUsage(groupUsage, input.commandId, input.groupId);
+  // Identity-free metrics; anonymous group analysis is owned by the UX store.
   schedulePersist();
 }
 

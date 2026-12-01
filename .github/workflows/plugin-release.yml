@@ -9,10 +9,16 @@ on:
       - '.github/**'
   workflow_dispatch:
 
-permissions: write-all
+permissions:
+  contents: write
+
+concurrency:
+  group: groupguard-plugin-release
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -50,16 +56,41 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add plugin.json
-          git diff --cached --quiet && echo "plugin.json 无变化" || {
-            git commit -m "chore: auto-update plugin.json [skip ci]"
-            git push
-          }
+          set -euo pipefail
+          build_commit=$(git rev-parse HEAD)
+          generated=$(mktemp)
+          cp plugin.json "$generated"
+          applied=0
+          for attempt in 1 2 3 4; do
+            git fetch origin main
+            remote=$(git rev-parse origin/main)
+            if ! git diff --quiet "$build_commit" "$remote" -- ':(glob)napcat-plugin-*/**' ':(glob)onebot-plugin-*/**' .github/scripts/build-plugins.mjs plugin.json; then
+              echo "Plugin sources or metadata changed since build; refuse stale release"
+              exit 1
+            fi
+            worktree=$(mktemp -d)
+            rmdir "$worktree"
+            git worktree add --detach "$worktree" "$remote"
+            cp "$generated" "$worktree/plugin.json"
+            git -C "$worktree" add plugin.json
+            if git -C "$worktree" diff --cached --quiet; then
+              applied=1
+            else
+              git -C "$worktree" commit -m "chore: auto-update plugin.json [skip ci]"
+              if git -C "$worktree" push origin HEAD:refs/heads/main; then applied=1; fi
+            fi
+            git worktree remove "$worktree"
+            if [ "$applied" -eq 1 ]; then break; fi
+          done
+          rm "$generated"
+          test "$applied" -eq 1
 
       - name: Create or update Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          git fetch origin main
+          git diff --quiet HEAD origin/main -- ':(glob)napcat-plugin-*/**' ':(glob)onebot-plugin-*/**' .github/scripts/build-plugins.mjs || { echo "Plugin sources changed before upload"; exit 1; }
           RELEASE_TAG="plugins"
 
           # 创建 Release（如果不存在）

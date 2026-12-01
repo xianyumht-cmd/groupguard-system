@@ -1,3 +1,4 @@
+import { addQueryStage, queryApiStarted, queryBusiness, queryClock, queryRequestId, currentQueryTrace, recordApiCorrelation, markQueryTime, recordQueryApiMeta, recordBusinessError } from './query_delivery_observability';
 import {
   requestGroupGuardQueryDelivery,
   toOneBotDeliveryPlan,
@@ -71,6 +72,8 @@ export async function requestIntranetDelivery(
   const parameters = normalizeParameters(options.parameters);
   if (!Object.keys(parameters).length) throw new Error('delivery_parameters_required');
   const requestFn = options.requestFn || requestGroupGuardQueryDelivery;
+  const started = queryApiStarted();
+  const requestId = currentQueryTrace() ? queryRequestId() : options.requestId;
   const envelope = await requestFn(
     options.baseUrl,
     {
@@ -82,15 +85,21 @@ export async function requestIntranetDelivery(
         image: true,
         forward: true
       },
-      ...(options.requestId ? { request_id: options.requestId } : {})
+      ...(requestId ? { request_id: requestId } : {})
     } as GroupGuardQueryRequest,
     { timeoutMs: options.timeoutMs }
-  );
-  if (envelope.feature !== feature) throw new Error('delivery_feature_mismatch');
-  return {
-    envelope,
-    plan: toOneBotDeliveryPlan(envelope)
-  };
+  ).catch(error => { queryBusiness(false); recordBusinessError('http_error'); throw error; }).finally(() => addQueryStage('api', started));
+  const payloadStarted = queryClock();
+  try {
+    if (envelope.feature !== feature) throw new Error('delivery_feature_mismatch');
+    const plan = toOneBotDeliveryPlan(envelope);
+    markQueryTime('T3');
+    recordApiCorrelation(envelope.client_request_id, envelope.request_id);
+    recordQueryApiMeta(envelope.meta, envelope.error?.code);
+    queryBusiness(envelope.ok);
+    return { envelope, plan };
+  } catch (error) { queryBusiness(false); throw error; }
+  finally { addQueryStage('payload', payloadStarted); }
 }
 
 export async function requestIntranetReportDelivery(
@@ -107,6 +116,7 @@ export async function requestIntranetReportDelivery(
   const parameters = normalizeParameters(options.parameters);
   if (!Object.keys(parameters).length) throw new Error('delivery_parameters_required');
   const requestFn = options.requestFn || requestGroupGuardReportDelivery;
+  const started = queryApiStarted();
   const envelope = await requestFn(
     options.baseUrl,
     {
@@ -125,10 +135,14 @@ export async function requestIntranetReportDelivery(
       timeoutMs: options.timeoutMs,
       writeToken
     }
-  );
-  if (envelope.feature !== feature) throw new Error('delivery_feature_mismatch');
-  return {
-    envelope,
-    plan: toOneBotDeliveryPlan(envelope)
-  };
+  ).catch(error => { queryBusiness(false); recordBusinessError('http_error'); throw error; }).finally(() => addQueryStage('api', started));
+  const payloadStarted = queryClock();
+  try {
+    if (envelope.feature !== feature) throw new Error('delivery_feature_mismatch');
+    const plan = toOneBotDeliveryPlan(envelope);
+    markQueryTime('T3');
+    recordQueryApiMeta(envelope.meta, envelope.error?.code);
+    queryBusiness(envelope.ok);
+    return { envelope, plan };
+  } finally { addQueryStage('payload', payloadStarted); }
 }

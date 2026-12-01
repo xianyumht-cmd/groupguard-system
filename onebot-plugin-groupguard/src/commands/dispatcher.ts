@@ -1,3 +1,4 @@
+import { captureQuery, queryClock, admitQuery, rejectQuery } from '../services/query_delivery_observability';
 import type { GroupGuardRuntimeContext } from '../runtime/runtime_context';
 import type { OneBotMessageEvent } from '../protocol/onebot11/types';
 import { loggingStateService } from '../core/state-services/logging_state_service';
@@ -266,6 +267,8 @@ async function notifyRateLimited(event: OneBotMessageEvent, candidate: CommandCa
 
 export class CommandDispatcher {
   async handle(event: OneBotMessageEvent, ctx: GroupGuardRuntimeContext): Promise<boolean> {
+    const receivedAt = queryClock();
+    const uxIdentity = { groupId: event.group_id ? String(event.group_id) : undefined, eventId: String(event.message_id ?? ''), selfId: String(event.self_id ?? '') };
     await syncDynamicCommands();
     const preprocessed = preprocessMessage(event);
     if (!preprocessed.cleanedText) return false;
@@ -277,7 +280,7 @@ export class CommandDispatcher {
       featureType: 'dynamic'
     });
     if (rawRoleBlock.blocked) {
-      loggingStateService.info(rawRoleBlock.logLine || `[CommandDispatcher] role_blocked raw=${preprocessed.cleanedText}`);
+      loggingStateService.info(rawRoleBlock.logLine || `[CommandDispatcher] role_blocked`);
       return true;
     }
 
@@ -289,7 +292,11 @@ export class CommandDispatcher {
       if (allowed.allowed) candidates.push(candidate);
       if (allowed.roleBlocked) blockedByRole = true;
     }
-    if (!candidates.length) return blockedByRole;
+    if (!candidates.length) {
+      const query = collectedCandidates.find(shouldApplyQueryRateLimit);
+      if (query) await captureQuery(query.commandId, receivedAt, async () => { rejectQuery('access_denied'); }, undefined, uxIdentity);
+      return blockedByRole;
+    }
 
     const rankedCandidates = [...candidates]
       .map((candidate) => ({
@@ -305,7 +312,6 @@ export class CommandDispatcher {
     if (DYNAMIC_COMMAND_DEBUG) {
       loggingStateService.debug(JSON.stringify({
         stage: 'dispatcher_ranking',
-        cleanedText: preprocessed.cleanedText,
         registrySnapshotVersion: getDynamicCommandRegistrySnapshotVersion(),
         candidates: rankedCandidates.map(({ candidate, effectivePriority }) => ({
           commandId: candidate.commandId,
@@ -328,6 +334,7 @@ export class CommandDispatcher {
       matchedAt: selectedCandidate.matchResult.matchedAt
     };
 
+    const execute = async () => {
     try {
       if (shouldApplyQueryRateLimit(selectedCandidate)) {
         const groupId = event.message_type === 'private' ? '' : String(event.group_id || '');
@@ -341,23 +348,27 @@ export class CommandDispatcher {
           source: 'dispatcher'
         });
         if (!rateCheck.ok) {
+          rejectQuery('rate_limited');
           await notifyRateLimited(event, selectedCandidate, rateCheck.reason);
           return true;
         }
       }
+      admitQuery();
       const handled = await runWithDispatcherExecutionScope({
         commandId: selectedCandidate.commandId,
         rawText: preprocessed.rawText
       }, async () => selectedCandidate.execute(event, ctx, commandContext));
       if (handled) {
         recordUserCommandFrequency(String(event.user_id || ''), selectedCandidate.commandId);
-        loggingStateService.debug(`统一调度命中: ${commandContext.commandId} (${commandContext.source}) -> ${commandContext.cleanedText}`);
+        loggingStateService.debug(`统一调度命中: ${commandContext.commandId} (${commandContext.source})`);
       }
       return handled;
     } catch (error) {
       loggingStateService.error(`统一调度执行失败: ${selectedCandidate.commandId} ${error}`);
       return false;
     }
+    };
+    return shouldApplyQueryRateLimit(selectedCandidate) ? captureQuery(selectedCandidate.commandId, receivedAt, execute, undefined, uxIdentity) : execute();
   }
 }
 

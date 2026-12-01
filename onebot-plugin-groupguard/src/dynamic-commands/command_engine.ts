@@ -1,3 +1,4 @@
+import { queryBusiness, recordBusinessError } from '../services/query_delivery_observability';
 import type { GroupGuardRuntimeContext } from '../runtime/runtime_context';
 import type { OneBotMessageEvent } from '../protocol/onebot11/types';
 import { loggingStateService } from '../core/state-services/logging_state_service';
@@ -236,9 +237,7 @@ function recordExecution(input: {
     type: input.finalResult.ok ? 'success' : 'failure',
     latency: input.latencyMs,
     errorType: input.finalResult.ok ? undefined : input.finalResult.errorType,
-    timestamp: new Date().toISOString(),
-    rawMessage: input.rawMessage,
-    detail: input.detail
+    timestamp: new Date().toISOString()
   });
 }
 
@@ -257,6 +256,7 @@ export async function executeDynamicCommand(
       cleanedText: commandContext.cleanedText,
       source: commandContext.source
     };
+    let executionRecorded = false;
     try {
       const input = buildNormalizedInput(matched, event, commandContext);
       const roleBlock = shouldBlockByBotRole({
@@ -291,6 +291,8 @@ export async function executeDynamicCommand(
         },
         commandContext
       });
+      if (!primaryResult.ok) { queryBusiness(false); recordBusinessError(primaryResult.errorType); }
+      if (!finalResult.ok) { queryBusiness(false); recordBusinessError(finalResult.errorType); }
       const finalLatencyMs = Date.now() - startedAt;
       recordExecution({
         pluginId: matched.command.id,
@@ -303,6 +305,7 @@ export async function executeDynamicCommand(
         rawMessage,
         detail: finalResult.ok ? undefined : finalResult.message
       });
+      executionRecorded = true;
       logPluginEngineEvent(primaryResult.ok ? 'info' : 'warn', {
         event: 'plugin_execution_result',
         commandId: matched.command.id,
@@ -348,7 +351,7 @@ export async function executeDynamicCommand(
         errorType: 'http_error',
         message: String(error)
       };
-      recordExecution({
+      if (!executionRecorded) recordExecution({
         pluginId: matched.command.id,
         commandId: matched.command.id,
         finalResult,

@@ -1,3 +1,4 @@
+import { queryRequestId } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -129,7 +130,7 @@ export async function executeBattleIntranetQuery(
       parameters,
       preferred: resolveBattlePreferredOutput(groupId),
       timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: requestIdFromContext(input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     return buildIntranetStructuredResult(

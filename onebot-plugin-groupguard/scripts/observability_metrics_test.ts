@@ -82,8 +82,8 @@ assert(pluginMetric.totalCalls === 3, 'plugin_total_calls_mismatch');
 assert(pluginMetric.successCount === 2, 'plugin_success_count_mismatch');
 assert(pluginMetric.failureCount === 1, 'plugin_failure_count_mismatch');
 assert(pluginMetric.errorCounts.permission_denied === 1, 'plugin_permission_error_count_mismatch');
-assert(commandMetric.topUsers.some((item) => item.userId === 'u-allow' && item.count === 2), 'top_user_metric_missing');
-assert(commandMetric.topGroups.some((item) => item.groupId === 'g-allow' && item.count === 2), 'top_group_metric_missing');
+assert(commandMetric.topUsers.length === 0, 'legacy metrics must not expose raw user identities');
+assert(commandMetric.topGroups.length === 0, 'legacy metrics must not expose raw group identities');
 assert(permissionDeniedMetric.totalCount >= 1, 'permission_metric_total_mismatch');
 assert(permissionDeniedMetric.plugins.some((item) => item.pluginId === plugin.definition.id && item.count >= 1), 'permission_metric_plugin_breakdown_missing');
 

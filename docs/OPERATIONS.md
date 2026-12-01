@@ -1,5 +1,9 @@
 # GroupGuard Operations
 
+## Query experience dashboard (GG-UX-001)
+
+After installing an exact-main successful GroupGuard Build self-update artifact, open the authenticated WebUI experience page. Use query breakdown, stages, group aliases, versions, trend and candidate issue export. Empty windows are no evidence, not zero failure rate. Compare comparable command and version cohorts, inspect sample counts and observation-loss indicators. Administrator feedback accepts categories only. SQLite detail is capped at 50,000 rows/30 days; hourly rollups 90 days, daily 365 days, total rollups capped at 200,000; feedback 90 days/10,000. Keep runtime SQLite/config intact on upgrade. Actual ARM overhead and post-update commit must be checked on each host.
+
 ## Production boundary
 
 Canonical development happens in `D:\project2\groupguard-system` on Windows. ARM runtimes such as `192.168.3.89` and `192.168.3.121` are separate production hosts.

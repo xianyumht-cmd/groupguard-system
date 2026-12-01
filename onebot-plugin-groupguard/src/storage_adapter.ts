@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import type { QueryRecord } from './services/query_delivery_observability';
 import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
@@ -40,6 +42,20 @@ PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS storage_meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS ux_query_requests (trace_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, record_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_ux_query_requests_started ON ux_query_requests(started_at);
+CREATE TABLE IF NOT EXISTS ux_query_rollups (
+  resolution TEXT NOT NULL, bucket_ms INTEGER NOT NULL, command_id TEXT NOT NULL,
+  build TEXT NOT NULL, outcome TEXT NOT NULL, admitted INTEGER NOT NULL, latency_bin INTEGER NOT NULL,
+  request_count INTEGER NOT NULL, latency_sum REAL NOT NULL,
+  PRIMARY KEY(resolution,bucket_ms,command_id,build,outcome,admitted,latency_bin)
+);
+CREATE INDEX IF NOT EXISTS idx_ux_query_rollups_bucket ON ux_query_rollups(resolution,bucket_ms);
+CREATE TABLE IF NOT EXISTS ux_query_feedback (
+  trace_id TEXT NOT NULL, category TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY(trace_id,category)
+);
+CREATE INDEX IF NOT EXISTS idx_ux_query_feedback_time ON ux_query_feedback(created_at);
 CREATE TABLE IF NOT EXISTS group_config (group_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS group_qa (group_id TEXT NOT NULL, keyword TEXT NOT NULL, mode TEXT NOT NULL, reply TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (group_id, keyword, mode));
 CREATE TABLE IF NOT EXISTS activity (group_id TEXT NOT NULL, user_id TEXT NOT NULL, msg_count INTEGER NOT NULL DEFAULT 0, last_active INTEGER NOT NULL DEFAULT 0, msg_count_today INTEGER NOT NULL DEFAULT 0, last_active_day TEXT NOT NULL DEFAULT '', PRIMARY KEY (group_id, user_id));
@@ -364,6 +380,7 @@ export class StorageAdapter {
   private dbPath = '';
   private lastAuditPruneAt = 0;
   private lastActionQueueEventPruneAt = 0;
+  private lastUxPruneAt = 0;
   private dataDir = '';
   private auditRetentionPolicy: AuditRetentionPolicy = { maxAgeDays: 30, maxRows: 20000 };
   private auditRetentionLogHandler: AuditRetentionLogHandler | null = null;
@@ -397,6 +414,95 @@ export class StorageAdapter {
       this.dbPath = '';
       this.dataDir = '';
     }
+  }
+
+  initializeUxQueryStore(): string {
+    const db = this.assertReady();
+    return this.runInTransaction(() => {
+      db.prepare('INSERT OR IGNORE INTO storage_meta(k,v) VALUES (?,?)').run('ux_identity_key', randomBytes(32).toString('hex'));
+      const row = db.prepare('SELECT v FROM storage_meta WHERE k=?').get('ux_identity_key') as { v: string };
+      // A prior runtime's pending request has an unknown delivery result.
+      const unfinished = db.prepare("SELECT record_json FROM ux_query_requests WHERE json_extract(record_json,'$.outcome')='pending'").all() as Array<{record_json:string}>;
+      for (const item of unfinished) {
+        const record = JSON.parse(item.record_json) as QueryRecord;
+        record.outcome = 'interrupted';
+        record.reason = 'runtime_restart';
+        this.addUxRollups(record);
+        db.prepare('UPDATE ux_query_requests SET record_json=? WHERE trace_id=?').run(JSON.stringify(record), record.traceId);
+      }
+      db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
+      return row.v;
+    });
+  }
+
+  insertUxQueryRecords(records: QueryRecord[], maxRows: number): void {
+    const db = this.assertReady();
+    this.runInTransaction(() => {
+      const insert = db.prepare("INSERT INTO ux_query_requests(trace_id, started_at, record_json) VALUES (?, ?, ?) ON CONFLICT(trace_id) DO UPDATE SET record_json=excluded.record_json WHERE json_extract(ux_query_requests.record_json,'$.outcome')='pending'");
+      for (const row of records) {
+        const result = insert.run(row.traceId, row.startedAt, JSON.stringify(row));
+        if (Number(result.changes) > 0 && row.outcome !== 'pending') this.addUxRollups(row);
+      }
+      this.pruneUxRollupsAndFeedback();
+      db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
+      db.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET ?)').run(maxRows);
+    });
+  }
+
+  private addUxRollups(row: QueryRecord): void {
+    if (row.outcome === 'pending') return;
+    const db = this.assertReady();
+    const bins = [100,250,500,1000,2000,4000,8000,15000,30000,60000,120000];
+    const known = row.admitted && row.outcome !== 'interrupted' && Number.isFinite(row.durationMs);
+    const idx = known ? bins.findIndex(value => row.durationMs <= value) : -1;
+    const bin = known ? (idx < 0 ? bins.length : idx) : -1;
+    const statement = db.prepare(`INSERT INTO ux_query_rollups(resolution,bucket_ms,command_id,build,outcome,admitted,latency_bin,request_count,latency_sum)
+      VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(resolution,bucket_ms,command_id,build,outcome,admitted,latency_bin)
+      DO UPDATE SET request_count=request_count+1,latency_sum=latency_sum+excluded.latency_sum`);
+    for (const [resolution, size] of [['hour',3600000],['day',86400000]] as const) {
+      statement.run(resolution, Math.floor(row.startedAt/size)*size, row.commandId, row.build || 'unknown', row.outcome, row.admitted ? 1 : 0, bin, known ? row.durationMs : 0);
+    }
+  }
+  private pruneUxRollupsAndFeedback(): void {
+    const db = this.assertReady();
+    const now = Date.now();
+    if (now-this.lastUxPruneAt < 60_000) return;
+    this.lastUxPruneAt = now;
+    db.prepare("DELETE FROM ux_query_rollups WHERE (resolution='hour' AND bucket_ms < ?) OR (resolution='day' AND bucket_ms < ?)").run(now - 90*86400000, now - 365*86400000);
+    db.prepare('DELETE FROM ux_query_feedback WHERE created_at < ?').run(now - 90*86400000);
+    db.exec('DELETE FROM ux_query_feedback WHERE rowid IN (SELECT rowid FROM ux_query_feedback ORDER BY created_at DESC LIMIT -1 OFFSET 10000)');
+    // Explicit row ceilings protect disk use even with high command/version cardinality.
+    db.exec('DELETE FROM ux_query_rollups WHERE rowid IN (SELECT rowid FROM ux_query_rollups ORDER BY bucket_ms DESC, rowid DESC LIMIT -1 OFFSET 200000)');
+  }
+  readUxTrend(hours: number): Array<{bucket_ms:number; recognized:number; admitted:number; success:number; unknown:number}> {
+    const db = this.assertReady();
+    const resolution = hours <= 168 ? 'hour' : 'day';
+    const size = resolution === 'hour' ? 3600000 : 86400000;
+    const since = Math.floor((Date.now()-hours*3600000)/size)*size;
+    return db.prepare(`SELECT bucket_ms,SUM(request_count) AS recognized,
+      SUM(admitted*request_count) AS admitted,
+      SUM(CASE WHEN outcome='success' THEN request_count ELSE 0 END) AS success,
+      SUM(CASE WHEN outcome IN ('unknown','interrupted') THEN request_count ELSE 0 END) AS unknown
+      FROM ux_query_rollups WHERE resolution=? AND bucket_ms>=? GROUP BY bucket_ms ORDER BY bucket_ms`).all(resolution,since);
+  }
+  addUxFeedback(traceId: string, category: string): boolean {
+    const db = this.assertReady();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(traceId) ||
+        !['slow','missing','incorrect','format','other'].includes(category)) return false;
+    const exists = db.prepare("SELECT 1 FROM ux_query_requests WHERE trace_id=? AND json_extract(record_json,'$.outcome')<>'pending'").get(traceId);
+    if (!exists) return false;
+    db.prepare('INSERT OR IGNORE INTO ux_query_feedback(trace_id,category,created_at) VALUES(?,?,?)').run(traceId,category,Date.now());
+    this.pruneUxRollupsAndFeedback();
+    return true;
+  }
+  getUxFeedback(sinceMs: number) {
+    return this.assertReady().prepare('SELECT category,COUNT(*) AS count FROM ux_query_feedback WHERE created_at>=? GROUP BY category ORDER BY count DESC').all(sinceMs);
+  }
+
+  readUxQueryRecords(sinceMs: number, limit = 50000, untilMs = Date.now()+1): QueryRecord[] {
+    const db = this.assertReady();
+    const rows = db.prepare('SELECT record_json FROM ux_query_requests WHERE started_at >= ? AND started_at < ? ORDER BY started_at DESC LIMIT ?').all(sinceMs, untilMs, limit) as Array<{record_json: string}>;
+    return rows.map(row => JSON.parse(row.record_json) as QueryRecord);
   }
 
   private assertReady(): SqliteDb {

@@ -1,3 +1,4 @@
+import { addQueryStage, queryClock } from '../services/query_delivery_observability';
 const MAX_CONCURRENT_DYNAMIC_COMMAND_REQUESTS = 10;
 const MAX_WAITERS = 100;
 
@@ -27,7 +28,8 @@ function release(): void {
 }
 
 export async function runWithDynamicCommandSemaphore<T>(operation: () => Promise<T>): Promise<T> {
-  await acquire();
+  const started = queryClock();
+  try { await acquire(); } finally { addQueryStage('query_queue', started); }
   try {
     return await operation();
   } finally {

@@ -1,3 +1,4 @@
+import { flushQueryRecords, initializeUxIdentity } from './services/query_delivery_observability';
 // GroupGuard pure OneBot runtime entry.
 import fs from 'fs';
 import path from 'path';
@@ -151,6 +152,8 @@ async function initializeOnce(ctx: GroupGuardRuntimeContext): Promise<void> {
     configStateService.setConfig(normalizedConfig);
     syncAuditRetentionPolicy(configStateService.getConfig());
     storageAdapter.init(ctx.configDir);
+    try { initializeUxIdentity(storageAdapter.initializeUxQueryStore()); }
+    catch { initializeUxIdentity(''); loggingStateService.warn('UX observation initialization failed'); }
     bindAuditRetentionLogger();
     syncAuditRetentionPolicy(configStateService.getConfig());
     storageAdapter.migrateFromJson(ctx.configDir, configStateService.getConfig().groups || {});
@@ -256,6 +259,8 @@ export async function shutdownGroupGuard(): Promise<void> {
   cacheStateService.clearQaCooldowns();
   cacheStateService.clearAdminCache();
   clearDbCaches();
+  await flushQueryRecords();
+  initializeUxIdentity('');
   storageAdapter.close();
   activeContext = null;
 }

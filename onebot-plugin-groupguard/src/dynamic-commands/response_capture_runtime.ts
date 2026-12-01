@@ -1,3 +1,4 @@
+import { markQueryTime } from '../services/query_delivery_observability';
 import { AsyncLocalStorage } from 'async_hooks';
 import { shouldBlockByBotRole, type BotRoleIntent } from '../core/bot_role';
 import { GROUPGUARD_SEND_SCENE_KEY } from '../core/send_wrapper_constants';
@@ -103,6 +104,7 @@ export async function send(delivery: CapturedCommandDelivery): Promise<void> {
     }
   }
   if (pushCapturedCommandDelivery(resolvedDelivery)) return;
+  markQueryTime('T4');
   assertResponseCaptureAllowed({
     channel: resolvedDelivery.channel,
     targetId: resolvedDelivery.targetId,
