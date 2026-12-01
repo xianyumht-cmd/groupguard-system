@@ -1,3 +1,4 @@
+import { renderUxPage, getUxOverview } from './ux_page';
 import http, { type Server } from 'http';
 import fs from 'fs';
 import path from 'node:path';
@@ -160,6 +161,15 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/ux.html') {
+        send(res, 200, applyWebUiTheme(renderUxPage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/ux/overview') {
+        const hours = Number(url.searchParams.get('hours') || 24);
+        sendJson(res, 200, await getUxOverview([24,168,720].includes(hours) ? hours : 24));
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/query.html') {
         send(res, 200, applyWebUiTheme(patchQueryPageHtml(renderQueryPage())), 'text/html; charset=utf-8');
         return;

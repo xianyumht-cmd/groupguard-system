@@ -1,0 +1,52 @@
+import { storageAdapter } from '../../storage_adapter';
+import { flushQueryRecords, queryObservationHealth, summarizeQueryRecords } from '../../services/query_delivery_observability';
+import { getBuildInfo } from '../../build_info';
+
+export async function getUxOverview(hours: number) {
+  await flushQueryRecords();
+  const windowHours = [24,168,720].includes(hours) ? hours : 24;
+  const rows = storageAdapter.readUxQueryRecords(Date.now() - windowHours * 3600000);
+  const summary = summarizeQueryRecords(rows);
+  return {
+    schemaVersion: 1, windowHours, build: getBuildInfo().commit_sha,
+    health: queryObservationHealth(),
+    ...summary,
+    recent: rows.filter(row => row.outcome !== 'success').slice(0, 100),
+    historyLimitReached: rows.length >= queryObservationHealth().maxRows
+  };
+}
+
+export function renderUxPage(): string {
+  return String.raw`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GroupGuard 用户体验</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0}.wrap{max-width:1200px;margin:auto;padding:20px}.card{margin:12px 0;padding:16px;border:1px solid #94a3b8;border-radius:12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.metric{padding:12px;border:1px solid #94a3b8;border-radius:9px}.metric strong{display:block;font-size:26px;margin-top:6px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid #94a3b855}td{overflow-wrap:anywhere}button{padding:8px 12px}pre{white-space:pre-wrap;word-break:break-word}.hint{opacity:.8}
+</style></head><body><div class="wrap">
+<div class="top"><div><h1>用户体验</h1><p>仅显示当前节点采集的匿名查询记录，不代表用户阅读或满意。</p></div><a href="/">返回控制台</a></div>
+<section class="card"><h2>时间范围</h2><div><button data-ux-hours="24">24 小时</button> <button data-ux-hours="168">7 天</button> <button data-ux-hours="720">30 天</button></div><p id="uxNotice" role="status">正在读取数据</p><div class="grid" id="uxMetrics"></div></section>
+<section class="card"><h2>查询结果分布</h2><div id="uxOutcomes"></div></section>
+<section class="card"><h2>指令表现</h2><div class="scroll"><table><thead><tr><th>指令</th><th>识别</th><th>受理</th><th>有效回复确认率</th><th>P95</th></tr></thead><tbody id="uxCommands"></tbody></table></div></section>
+<section class="card"><h2>阶段平均耗时</h2><p class="hint">仅计算存在该阶段的样本；重复阶段累计，不将平均值相加当成端到端耗时。</p><div id="uxStages"></div></section>
+<section class="card"><h2>近期非成功请求（最多 100 条）</h2><div class="scroll"><table><thead><tr><th>时间</th><th>指令</th><th>结果</th><th>耗时</th><th>链路</th></tr></thead><tbody id="uxRecent"></tbody></table></div><pre id="uxDetail"></pre></section>
+</div><script>
+(function(){
+var sequence=0,labels={success:'有效回复确认',error_replied:'业务失败已回复',rejected:'拒绝',delivery_failed:'交付失败',no_reply:'未确认回复',unknown:'未知',interrupted:'中断',recognition:'识别',admission:'受理',query_queue:'查询排队',api:'API往返',payload:'载荷处理',send_queue:'发送排队',risk_delay:'风控延迟',token_wait:'令牌等待',onebot:'OneBot动作'};
+function el(id){return document.getElementById(id)}
+function node(tag,value){var n=document.createElement(tag);n.textContent=String(value);return n}
+function ms(value){return value==null?'无数据':(value/1000).toFixed(2)+'s'}
+function pct(value){return value==null?'无数据':(value*100).toFixed(1)+'%'}
+function row(body,values){var tr=document.createElement('tr');values.forEach(function(v){tr.appendChild(node('td',v))});body.appendChild(tr);return tr}
+function metric(label,value){var div=node('div',label);div.className='metric';div.appendChild(node('strong',value));el('uxMetrics').appendChild(div)}
+async function load(hours){var seq=++sequence;el('uxNotice').textContent='正在读取 '+hours+' 小时数据';['uxMetrics','uxOutcomes','uxCommands','uxStages','uxRecent','uxDetail'].forEach(function(id){el(id).replaceChildren()});try{
+var response=await fetch('/api/ux/overview?hours='+hours,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error('HTTP '+response.status);var data=await response.json();if(seq!==sequence)return;
+el('uxNotice').textContent='当前构建 '+data.build+'；样本 '+data.recognized+'；观测丢失 '+data.health.lostSinceStart+'（本次启动）'+(data.historyLimitReached?'；历史达到保留上限':'')+(data.recognized===0?'；无数据':'');
+metric('识别指令',data.recognized);metric('受理查询',data.admitted);metric('有效回复确认率',pct(data.replyRate));metric('P95端到端',ms(data.p95));metric('未知',data.unknown);metric('未确认回复',data.counts.no_reply||0);
+Object.entries(data.counts).forEach(function(x){el('uxOutcomes').appendChild(node('p',(labels[x[0]]||x[0])+'：'+x[1]))});
+data.commands.forEach(function(c){row(el('uxCommands'),[c.commandId,c.recognized,c.admitted,pct(c.replyRate),ms(c.p95)])});
+data.stages.forEach(function(s){el('uxStages').appendChild(node('p',(labels[s.stage]||s.stage)+'：'+ms(s.averageMs)+'（'+s.samples+' 样本）'))});
+data.recent.forEach(function(r){var tr=row(el('uxRecent'),[new Date(r.startedAt).toLocaleString(),r.commandId,labels[r.outcome]||r.outcome,ms(r.durationMs)]);var td=document.createElement('td'),b=node('button','详情');b.onclick=function(){el('uxDetail').textContent=JSON.stringify(r,null,2)};td.appendChild(b);tr.appendChild(td)});
+}catch(error){if(seq===sequence)el('uxNotice').textContent='读取失败：'+String(error)}}
+document.querySelectorAll('[data-ux-hours]').forEach(function(b){b.addEventListener('click',function(){load(Number(b.dataset.uxHours))})});load(24)
+})();
+</script></body></html>`;
+}

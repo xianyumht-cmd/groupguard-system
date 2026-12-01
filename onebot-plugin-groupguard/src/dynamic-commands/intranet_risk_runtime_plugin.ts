@@ -1,3 +1,4 @@
+import { queryRequestId } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -178,7 +179,7 @@ export async function executeRiskIntranetQuery(
       },
       preferred: resolveUnifiedQueryPreferredOutput(groupId, [category]),
       timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: requestIdFromContext(category, input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     return buildIntranetStructuredResult(

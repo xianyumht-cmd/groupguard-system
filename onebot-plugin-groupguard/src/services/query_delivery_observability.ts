@@ -34,7 +34,7 @@ let lost = 0;
 const MAX_PENDING = 1024;
 const BATCH = 64;
 const MAX_ROWS = 50000;
-export const currentQueryTrace = () => scope.getStore();
+export const currentQueryTrace = () => { const trace = scope.getStore(); return trace && !trace.closed ? trace : undefined; };
 export const queryRequestId = () => currentQueryTrace()?.record.traceId || randomUUID();
 export const queryClock = () => performance.now();
 export function runWithQueryTrace<T>(trace: QueryTrace | undefined, operation: () => T): T {
@@ -165,7 +165,7 @@ export async function captureQuery<T>(
   }
 }
 export function summarizeQueryRecords(rows: QueryRecord[]) {
-  const counts: Record<string, number> = {};
+  const counts: Record<string, number> = Object.create(null);
   const byCommand = new Map<string, QueryRecord[]>();
   for (const row of rows) {
     counts[row.outcome] = (counts[row.outcome] || 0) + 1;
@@ -183,5 +183,11 @@ export function summarizeQueryRecords(rows: QueryRecord[]) {
       replyRate: admitted.length ? success/admitted.length : null,
       p50: percentile(.5), p95: percentile(.95), p99: percentile(.99) };
   };
-  return { ...summarize(rows), counts, commands: [...byCommand].map(([commandId, items]) => ({commandId, ...summarize(items)})).sort((a,b)=>b.recognized-a.recognized) };
+  const stageTotals: Record<string, { total: number; samples: number }> = Object.create(null);
+  for (const row of rows) for (const [stage, ms] of Object.entries(row.stages)) {
+    const entry = stageTotals[stage] ||= { total: 0, samples: 0 };
+    entry.total += ms; entry.samples++;
+  }
+  const stages = Object.entries(stageTotals).map(([stage, value]) => ({ stage, averageMs: value.total / value.samples, samples: value.samples }));
+  return { ...summarize(rows), counts, stages, commands: [...byCommand].map(([commandId, items]) => ({commandId, ...summarize(items)})).sort((a,b)=>b.recognized-a.recognized) };
 }

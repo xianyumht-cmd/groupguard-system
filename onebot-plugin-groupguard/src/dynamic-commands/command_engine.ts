@@ -1,3 +1,4 @@
+import { queryBusiness } from '../services/query_delivery_observability';
 import type { GroupGuardRuntimeContext } from '../runtime/runtime_context';
 import type { OneBotMessageEvent } from '../protocol/onebot11/types';
 import { loggingStateService } from '../core/state-services/logging_state_service';
@@ -290,6 +291,7 @@ export async function executeDynamicCommand(
         },
         commandContext
       });
+      if (!finalResult.ok) queryBusiness(false);
       const finalLatencyMs = Date.now() - startedAt;
       recordExecution({
         pluginId: matched.command.id,

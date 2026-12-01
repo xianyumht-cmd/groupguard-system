@@ -1,3 +1,7 @@
+## GG-UX-001 — in progress (not released)
+
+The current task branch `feat/gg-ux-observability-20261202` / PR #99 is a fresh-main implementation of query lifecycle observability; historical PR #56 is not merged. Query outcomes, timing, bounded SQLite rows and the authenticated experience overview are implemented on the candidate branch. CI, runtime verification, upstream stage coverage, long-term rollups, group analysis, feedback and AI workflow are not yet closed. The current production version is unchanged. Existing main dependency-audit and release workflow failures remain release gates.
+
 # GroupGuard Project State
 
 Updated: 2026-10-19

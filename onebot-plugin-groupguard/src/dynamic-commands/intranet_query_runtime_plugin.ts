@@ -1,3 +1,4 @@
+import { queryRequestId } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -235,7 +236,7 @@ export async function executeShardIntranetQuery(
       hero,
       preferred: resolveShardPreferredOutput(group.groupId),
       timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: requestIdFromContext('shard', input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     const selfId = String((context.event as any).self_id || '0');
@@ -265,7 +266,7 @@ export async function executeAramIntranetQuery(
       parameters: { hero },
       preferred: resolveAramPreferredOutput(group.groupId),
       timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: requestIdFromContext('aram', input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     const selfId = String((context.event as any).self_id || '0');
@@ -308,7 +309,7 @@ export async function executeLolbanIntranetQuery(
       parameters: { qq },
       preferred: resolveUnifiedQueryPreferredOutput(group.groupId, ['lol_ban', 'lolban']),
       timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: requestIdFromContext('lolban', input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     const selfId = String((context.event as any).self_id || '0');

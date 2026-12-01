@@ -1,3 +1,4 @@
+import { queryRequestId } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -200,7 +201,7 @@ export async function executeIntranetDynamicCommand(
       parameters,
       preferred: resolveUnifiedQueryPreferredOutput(String(input.groupId || ''), [definition.id, 'dynamic']),
       timeoutMs: timeoutMs(),
-      requestId: requestId(definition, input, context),
+      requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
     return structuredResult(plan, input, context, `动态查询 ${definition.id} 已完成。`);
