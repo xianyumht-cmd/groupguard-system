@@ -97,17 +97,20 @@ function backupCandidates(backupDir: string) {
     const fullPath = path.join(root, entry.name);
     const stat = safeStat(fullPath);
     if (!stat || stat.isSymbolicLink()) return [];
-    const isWebUi = entry.isDirectory() && /^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(entry.name);
+    const isWebUiName = entry.isDirectory() && /^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(entry.name);
+    const isWebUi = isWebUiName && fs.existsSync(path.join(fullPath, 'manifest.json'));
+    const isIncompleteWebUi = isWebUiName && !isWebUi;
     const isManual = entry.isFile() && /^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(entry.name);
-    if (!isWebUi && !isManual) return [];
-    const summary = isWebUi ? summarizeDirectory(fullPath) : null;
+    const isOrphanSnapshot = entry.isFile() && /^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(entry.name);
+    if (!isWebUi && !isManual && !isOrphanSnapshot && !isIncompleteWebUi) return [];
+    const summary = isWebUi || isIncompleteWebUi ? summarizeDirectory(fullPath) : null;
     return [{
       name: entry.name,
       fullPath,
-      kind: isWebUi ? 'webui' : 'manual',
+      kind: isWebUi ? 'webui' : isManual ? 'manual' : isOrphanSnapshot ? 'orphan_snapshot' : 'incomplete_webui',
       mtimeMs: stat.mtimeMs,
       ageDays: Math.max(0, (now - stat.mtimeMs) / DAY_MS),
-      sizeBytes: isWebUi ? Number(summary?.totalBytes || 0) : Number(stat.size || 0),
+      sizeBytes: isWebUi || isIncompleteWebUi ? Number(summary?.totalBytes || 0) : Number(stat.size || 0),
     }];
   });
   const result: Array<Record<string, unknown>> = [];
@@ -269,7 +272,8 @@ export class StorageLifecycleService {
         if (!stat || stat.isSymbolicLink()) continue;
         const name = path.basename(target);
         if (!/^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(name)
-          && !/^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(name)) continue;
+          && !/^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(name)
+          && !/^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(name)) continue;
         fs.rmSync(target, { recursive: true, force: false });
         removedBackups += 1;
         removedBackupBytes += Number(item.sizeBytes || 0);
