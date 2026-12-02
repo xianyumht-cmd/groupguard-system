@@ -25,6 +25,7 @@ try {
   fs.mkdirSync(path.dirname(commandsPath), { recursive: true });
   fs.writeFileSync(configPath, '{"global":{}}\n');
   fs.writeFileSync(commandsPath, '{"commands":[]}\n');
+  fs.writeFileSync(path.join(root, 'config', 'group-file-mirror.json'), '{"enabled":false}\n');
   contextStateService.setDataDir(dataDir);
   storageAdapter.init(root);
   storageAdapter.initializeUxQueryStore();
@@ -135,10 +136,12 @@ try {
   const rotationPreview = storageLifecycleService.preview(paths);
   assert.equal(rotationPreview.backups.candidateCount, 3, 'overflow managed backup, old orphan snapshot and old incomplete snapshot should be selected');
 
-  const snapshotResult = await createSnapshot({ backupDir, configPath, dynamicCommandsConfigPath: commandsPath } as any);
-  assert.ok(snapshotResult.some(item => item.label === 'groupguard.db'));
-  assert.ok(snapshotResult.some(item => item.label === 'manifest.json'));
-  const createdDir = path.dirname(snapshotResult.find(item => item.label === 'groupguard.db')!.path);
+  const snapshotResult = await createSnapshot({ workDir: root, backupDir, configPath, dynamicCommandsConfigPath: commandsPath } as any);
+  assert.ok(snapshotResult.fileCount >= 4);
+  const createdDir = String(snapshotResult.path);
+  const snapshotManifest = JSON.parse(fs.readFileSync(path.join(createdDir, 'manifest.json'), 'utf8'));
+  assert.ok(snapshotManifest.files.some((item: any) => item.path === 'config/group-file-mirror.json'), 'all configuration files must be included in a restorable snapshot');
+  assert.ok(snapshotManifest.files.some((item: any) => item.path === 'config/dynamic-commands/commands.json'));
   const manifest = JSON.parse(fs.readFileSync(path.join(createdDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.databaseIntegrityCheck, 'ok');
   assert.ok(manifest.files.some((item: any) => item.path === 'groupguard.db'));
