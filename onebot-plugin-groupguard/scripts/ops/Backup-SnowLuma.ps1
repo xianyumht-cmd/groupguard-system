@@ -87,11 +87,25 @@ backup_host="$app/$backup_rel"
 config_host="$app/$config_rel"
 dynamic_host="$app/$dynamic_rel"
 test -d "$data_host"
+test ! -L "$data_host"
 test -f "$config_host"
 test ! -L "$config_host"
+test ! -L "$app/dist"
+if [ -e "$app/config" ] && [ -L "$app/config" ]; then echo "config directory must not be a symlink" >&2; exit 25; fi
 mkdir -p "$backup_host"
-case "$backup_dir" in "$data_dir"|"$data_dir"/*) echo "backup directory must not be inside dataDir" >&2; exit 25 ;; esac
-case "$data_dir" in "$backup_dir"|"$backup_dir"/*) echo "data directory must not be inside backupDir" >&2; exit 26 ;; esac
+test ! -L "$backup_host"
+data_host_real="$(realpath "$data_host")"
+backup_host_real="$(realpath "$backup_host")"
+config_host_real="$(realpath "$config_host")"
+case "$data_host_real" in "$app_real"/*) ;; *) echo "data directory resolves outside RemoteAppDir" >&2; exit 26 ;; esac
+case "$backup_host_real" in "$app_real"/*) ;; *) echo "backup directory resolves outside RemoteAppDir" >&2; exit 27 ;; esac
+case "$config_host_real" in "$app_real"/*) ;; *) echo "config file resolves outside RemoteAppDir" >&2; exit 28 ;; esac
+if [ -f "$dynamic_host" ]; then
+  dynamic_host_real="$(realpath "$dynamic_host")"
+  case "$dynamic_host_real" in "$app_real"/*) ;; *) echo "dynamic config resolves outside RemoteAppDir" >&2; exit 29 ;; esac
+fi
+case "$backup_dir" in "$data_dir"|"$data_dir"/*) echo "backup directory must not be inside dataDir" >&2; exit 31 ;; esac
+case "$data_dir" in "$backup_dir"|"$backup_dir"/*) echo "data directory must not be inside backupDir" >&2; exit 32 ;; esac
 mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
 for destination in $mount_destinations; do
   case "$destination" in
