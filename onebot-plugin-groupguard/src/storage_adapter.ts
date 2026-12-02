@@ -251,6 +251,12 @@ CREATE TABLE IF NOT EXISTS sub_resources (
 CREATE INDEX IF NOT EXISTS idx_activity_group_last_active ON activity(group_id, last_active DESC);
 CREATE INDEX IF NOT EXISTS idx_signin_group_points ON signin(group_id, points DESC);
 CREATE INDEX IF NOT EXISTS idx_join_logs_group_timestamp ON join_logs(group_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_join_logs_retention ON join_logs(timestamp ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_sub_gameplay_events_retention ON sub_gameplay_events(created_at ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_action_queue_events_retention ON action_queue_events(created_at ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_self_recall_tasks_terminal ON self_recall_tasks(status, updated_at ASC);
+CREATE INDEX IF NOT EXISTS idx_recall_tasks_terminal ON recall_tasks(status, updated_at ASC);
+CREATE INDEX IF NOT EXISTS idx_audit_event_links_event_id ON audit_event_links(audit_event_id);
 CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_events_group_created ON audit_events(group_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_events_user_created ON audit_events(user_id, created_at DESC);

@@ -37,35 +37,54 @@ export function summarizeDirectory(rootPath: string, maxEntries = 20000, maxDept
   const root = path.resolve(rootPath);
   const rootStat = safeStat(root);
   if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    return { path: root, exists: false, fileCount: 0, directoryCount: 0, totalBytes: 0, skippedSymlinks: 0, scannedEntries: 0, truncated: false };
+    return { path: root, exists: false, fileCount: 0, directoryCount: 0, totalBytes: 0, skippedSymlinks: 0, unreadableEntries: 0, scannedEntries: 0, truncated: false };
   }
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
   let fileCount = 0;
   let directoryCount = 0;
   let totalBytes = 0;
   let skippedSymlinks = 0;
+  let unreadableEntries = 0;
   let scannedEntries = 0;
-  while (stack.length && scannedEntries < maxEntries) {
+  let truncated = false;
+  while (stack.length) {
+    if (scannedEntries >= maxEntries) { truncated = true; break; }
     const current = stack.pop()!;
     let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(current.dir, { withFileTypes: true }); } catch { continue; }
+    try { entries = fs.readdirSync(current.dir, { withFileTypes: true }); }
+    catch { unreadableEntries += 1; truncated = true; continue; }
     for (const entry of entries) {
-      if (scannedEntries >= maxEntries) break;
+      if (scannedEntries >= maxEntries) { truncated = true; break; }
       scannedEntries += 1;
       const full = path.join(current.dir, entry.name);
       let stat: any;
-      try { stat = fs.lstatSync(full); } catch { continue; }
+      try { stat = fs.lstatSync(full); }
+      catch { unreadableEntries += 1; truncated = true; continue; }
       if (stat.isSymbolicLink()) { skippedSymlinks += 1; continue; }
       if (stat.isDirectory()) {
         directoryCount += 1;
         if (current.depth < maxDepth) stack.push({ dir: full, depth: current.depth + 1 });
+        else truncated = true;
       } else if (stat.isFile()) {
         fileCount += 1;
         totalBytes += Math.max(0, Number(stat.size) || 0);
       }
     }
   }
-  return { path: root, exists: true, fileCount, directoryCount, totalBytes, skippedSymlinks, scannedEntries, truncated: stack.length > 0 };
+  if (stack.length) truncated = true;
+  return { path: root, exists: true, fileCount, directoryCount, totalBytes, skippedSymlinks, unreadableEntries, scannedEntries, truncated };
+}
+
+function isValidWebUiSnapshot(snapshotDir: string): boolean {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(snapshotDir, 'manifest.json'), 'utf8'));
+    if (manifest?.schema !== 'groupguard-webui-snapshot.v1' || manifest?.databaseIntegrityCheck !== 'ok') return false;
+    const databaseEntry = Array.isArray(manifest.files) ? manifest.files.find((item: any) => item?.path === 'groupguard.db') : null;
+    if (!databaseEntry || !Number.isFinite(Number(databaseEntry.sizeBytes))) return false;
+    const databasePath = path.join(snapshotDir, 'groupguard.db');
+    const stat = fs.lstatSync(databasePath);
+    return stat.isFile() && !stat.isSymbolicLink() && stat.size === Number(databaseEntry.sizeBytes);
+  } catch { return false; }
 }
 
 function diskUsage(rootPath: string) {
@@ -98,7 +117,7 @@ function backupCandidates(backupDir: string) {
     const stat = safeStat(fullPath);
     if (!stat || stat.isSymbolicLink()) return [];
     const isWebUiName = entry.isDirectory() && /^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(entry.name);
-    const isWebUi = isWebUiName && fs.existsSync(path.join(fullPath, 'manifest.json'));
+    const isWebUi = isWebUiName && isValidWebUiSnapshot(fullPath);
     const isIncompleteWebUi = isWebUiName && !isWebUi;
     const isManual = entry.isFile() && /^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(entry.name);
     const isOrphanSnapshot = entry.isFile() && /^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(entry.name);
@@ -111,6 +130,7 @@ function backupCandidates(backupDir: string) {
       mtimeMs: stat.mtimeMs,
       ageDays: Math.max(0, (now - stat.mtimeMs) / DAY_MS),
       sizeBytes: isWebUi || isIncompleteWebUi ? Number(summary?.totalBytes || 0) : Number(stat.size || 0),
+      sizeScanTruncated: Boolean(summary?.truncated),
     }];
   });
   const result: Array<Record<string, unknown>> = [];
@@ -119,12 +139,13 @@ function backupCandidates(backupDir: string) {
     const maxCount = kind === 'webui' ? WEBUI_BACKUP_MAX_COUNT : MANUAL_BACKUP_MAX_COUNT;
     const maxAge = kind === 'webui' ? WEBUI_BACKUP_MAX_AGE_DAYS : MANUAL_BACKUP_MAX_AGE_DAYS;
     const maxBytes = kind === 'webui' ? WEBUI_BACKUP_MAX_BYTES : MANUAL_BACKUP_MAX_BYTES;
+    const sizeBudgetKnown = !group.some(item => item.sizeScanTruncated);
     let retainedBytes = 0;
     group.forEach((item, index) => {
       const keepNewest = index === 0;
       const expired = item.ageDays > maxAge;
       const overflow = index >= maxCount;
-      const overBudget = !keepNewest && retainedBytes + item.sizeBytes > maxBytes;
+      const overBudget = sizeBudgetKnown && !keepNewest && retainedBytes + item.sizeBytes > maxBytes;
       const candidate = !keepNewest && (expired || overflow || overBudget);
       if (!candidate) retainedBytes += item.sizeBytes;
       result.push({ ...item, candidate, reason: expired ? 'age' : overflow ? 'count' : overBudget ? 'bytes' : '' });
