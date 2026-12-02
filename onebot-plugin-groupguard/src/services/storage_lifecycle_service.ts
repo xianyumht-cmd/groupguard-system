@@ -300,7 +300,7 @@ export class StorageLifecycleService {
         stage = 'wal_checkpoint';
         checkpoint = storageAdapter.checkpointWal('PASSIVE');
         stage = 'backup_rotation';
-        const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate).slice(0, MAX_BACKUP_DELETIONS_PER_PASS);
+        const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate).slice(0, MAX_BACKUP_DELETIONS_PER_PASS) as any[];
         for (const item of candidates) {
           const name = path.basename(item.fullPath);
           const stat = fs.lstatSync(item.fullPath);
