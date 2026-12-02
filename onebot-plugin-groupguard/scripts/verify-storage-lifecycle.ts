@@ -191,7 +191,10 @@ try {
     assert.ok(!tarList.stdout.includes('groupguard.db-wal') && !tarList.stdout.includes('groupguard.db-shm'));
   }
   const capacityProbe = assertStorageCapacity(dataDir, 0, 0);
-  if (capacityProbe.checked) assert.throws(() => assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0), /storage_insufficient_capacity/);
+  let insufficientCapacityRejected = false;
+  try { assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0); }
+  catch (error) { insufficientCapacityRejected = String((error as Error)?.message || error).includes('storage_insufficient_capacity'); }
+  assert.equal(insufficientCapacityRejected, capacityProbe.checked, 'capacity guard must reject writes when filesystem free-space measurement is supported');
   const summary = summarizeDirectory(dataDir);
   assert.ok(summary.fileCount >= 1);
   assert.ok(!summary.truncated);
