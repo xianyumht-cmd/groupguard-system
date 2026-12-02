@@ -76,6 +76,8 @@ async function copySnapshotDirectory(sourceDir: string, snapshotDir: string, fil
       } else if (stat.isFile()) {
         budget.entries -= 1;
         await copySnapshotFile(source, snapshotDir, relative, files, budget);
+      } else {
+        throw new Error('storage_backup_config_unsupported_entry');
       }
     }
   }
