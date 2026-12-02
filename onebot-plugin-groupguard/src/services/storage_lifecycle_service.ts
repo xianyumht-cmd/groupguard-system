@@ -322,7 +322,7 @@ export class StorageLifecycleService {
           backups: { removedCount, removedBytes, candidates: candidates.length },
         };
         storageAdapter.appendStorageMaintenanceHistory(result);
-        this.logger.info('storage maintenance completed', { rows: database.totalDeletedRows, backups: removedCount, bytes: removedBytes });
+        this.logger.info('storage maintenance completed rows=' + String(database.totalDeletedRows) + ' backups=' + removedCount + ' bytes=' + removedBytes);
         return result;
       } catch (error) {
         const result = {
@@ -336,7 +336,7 @@ export class StorageLifecycleService {
           error: String((error as Error)?.message || error).slice(0, 500),
         };
         try { storageAdapter.appendStorageMaintenanceHistory(result); } catch { /* preserve the original failure */ }
-        this.logger.warn('storage maintenance failed', { stage, error: result.error });
+        this.logger.warn('storage maintenance failed stage=' + stage + ' error=' + result.error);
         throw error;
       }
     })();
