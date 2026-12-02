@@ -146,20 +146,28 @@ export async function sha256File(filePath: string): Promise<string> {
   });
 }
 
+export function assertStorageCapacity(rootPath: string, requiredBytes: number, reserveBytes = 64 * 1024 * 1024) {
+  try {
+    const stat = fs.statfsSync(rootPath);
+    const availableBytes = Number(stat.bavail) * Number(stat.bsize);
+    const required = Math.max(0, Number(requiredBytes) || 0) + Math.max(0, Number(reserveBytes) || 0);
+    if (availableBytes < required) {
+      throw new Error(`storage_insufficient_capacity: available=${availableBytes} required=${required}`);
+    }
+    return { checked: true, availableBytes, requiredBytes: required };
+  } catch (error) {
+    if (String((error as Error)?.message || error).startsWith('storage_insufficient_capacity')) throw error;
+    return { checked: false, availableBytes: null as number | null, requiredBytes: Math.max(0, Number(requiredBytes) || 0) + Math.max(0, Number(reserveBytes) || 0) };
+  }
+}
+
 export async function createConsistentSqliteSnapshot(sourcePath: string, destinationPath: string) {
   const source = path.resolve(sourcePath);
   const destination = path.resolve(destinationPath);
   if (!fs.existsSync(source)) throw new Error('storage_database_missing');
   if (source === destination || fs.existsSync(destination)) throw new Error('storage_snapshot_target_exists');
   const sourceBytes = fs.statSync(source).size;
-  try {
-    const space = fs.statfsSync(path.dirname(destination));
-    const availableBytes = Number(space.bavail) * Number(space.bsize);
-    const requiredBytes = Math.max(64 * 1024 * 1024, Math.ceil(sourceBytes * 1.2));
-    if (availableBytes < requiredBytes) throw new Error('storage_backup_insufficient_space');
-  } catch (error) {
-    if (String((error as Error)?.message || error).includes('storage_backup_insufficient_space')) throw error;
-  }
+  assertStorageCapacity(path.dirname(destination), Math.ceil(sourceBytes * 1.2), 64 * 1024 * 1024);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const script = String.raw`const fs=require('node:fs');const path=require('node:path');const {DatabaseSync}=require('node:sqlite');
 const source=path.resolve(process.argv[1]||'');const target=path.resolve(process.argv[2]||'');

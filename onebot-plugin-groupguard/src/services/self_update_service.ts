@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { getBuildInfo } from '../build_info';
+import { assertStorageCapacity } from './storage_lifecycle_service';
 
 const REPOSITORY = 'xianyumht-cmd/groupguard-system';
 const WORKFLOW_FILE = 'groupguard-build.yml';
@@ -279,6 +280,21 @@ function extractArtifactZip(buffer: Buffer, destination: string): void {
   const centralSize = buffer.readUInt32LE(eocd + 12);
   const centralOffset = buffer.readUInt32LE(eocd + 16);
   if (entries > 20_000 || centralOffset + centralSize > buffer.length) throw new Error('self_update_zip_central_directory_invalid');
+  let preflightOffset = centralOffset;
+  let estimatedExtractedBytes = 0;
+  for (let index = 0; index < entries; index += 1) {
+    if (preflightOffset + 46 > buffer.length || buffer.readUInt32LE(preflightOffset) !== 0x02014b50) throw new Error('self_update_zip_entry_invalid');
+    const uncompressedSize = buffer.readUInt32LE(preflightOffset + 24);
+    const nameLength = buffer.readUInt16LE(preflightOffset + 28);
+    const extraLength = buffer.readUInt16LE(preflightOffset + 30);
+    const commentLength = buffer.readUInt16LE(preflightOffset + 32);
+    const rawName = buffer.subarray(preflightOffset + 46, preflightOffset + 46 + nameLength).toString('utf-8');
+    preflightOffset += 46 + nameLength + extraLength + commentLength;
+    if (rawName.endsWith('/')) continue;
+    estimatedExtractedBytes += uncompressedSize;
+    if (uncompressedSize > MAX_FILE_BYTES || estimatedExtractedBytes > MAX_EXTRACTED_BYTES) throw new Error('self_update_zip_expanded_too_large');
+  }
+  assertStorageCapacity(path.dirname(destination), estimatedExtractedBytes, 64 * 1024 * 1024);
   let offset = centralOffset;
   let extractedTotal = 0;
   ensurePrivateDir(destination);
