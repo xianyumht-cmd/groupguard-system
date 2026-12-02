@@ -127,14 +127,14 @@ try {
   assert.ok(backupScript.includes('VACUUM INTO'), 'host backup must snapshot SQLite rather than copy the live DB/WAL/SHM trio');
   assert.ok(backupScript.includes('PRAGMA integrity_check'), 'host backup must verify the snapshot');
   assert.ok(backupScript.includes("--exclude='./groupguard.db-wal'"));
-  const nodeWorker = backupScript.match(/\\$nodeScript = @'\\r?\\n([\\s\\S]*?)\\r?\\n'@/);
+  const nodeWorker = backupScript.match(/\$nodeScript = @'\r?\n([\s\S]*?)\r?\n'@/);
   assert.ok(nodeWorker, 'embedded Node snapshot worker must exist');
   const nodeWorkerPath = path.join(root, 'backup-worker-check.cjs');
   fs.writeFileSync(nodeWorkerPath, nodeWorker![1]);
   const nodeSyntax = spawnSync(process.execPath, ['--check', nodeWorkerPath], { encoding: 'utf8' });
   assert.equal(nodeSyntax.status, 0, nodeSyntax.stderr || 'embedded Node worker syntax check failed');
   if (process.platform === 'linux') {
-    const shellWorker = backupScript.match(/\\$script = @'\\r?\\n([\\s\\S]*?)\\r?\\n'@/);
+    const shellWorker = backupScript.match(/\$script = @'\r?\n([\s\S]*?)\r?\n'@/);
     assert.ok(shellWorker, 'remote shell worker must exist');
     const shellSyntax = spawnSync('sh', ['-n'], { input: shellWorker![1], encoding: 'utf8' });
     assert.equal(shellSyntax.status, 0, shellSyntax.stderr || 'remote shell worker syntax check failed');
@@ -154,11 +154,11 @@ try {
     fs.writeFileSync(path.join(archiveData, 'groupguard.db-shm'), 'live-shm');
     fs.writeFileSync(path.join(archiveBackups, 'snapshot.db'), 'consistent-snapshot');
     const archivePath = path.join(archiveBackups, 'contract.tgz');
-    const tarCreate = spawnSync('tar', ['-czf', archivePath, '-C', archiveApp, 'config', 'dist', '-C', archiveData, '--exclude=./groupguard.db', '--exclude=./groupguard.db-wal', '--exclude=./groupguard.db-shm', '--transform=s|^\\\\./|data/|', '.', '-C', archiveBackups, '--transform=s|^snapshot.db$|data/groupguard.db|', 'snapshot.db'], { encoding: 'utf8' });
+    const tarCreate = spawnSync('tar', ['-czf', archivePath, '-C', archiveApp, 'config', 'dist', '-C', archiveData, '--exclude=./groupguard.db', '--exclude=./groupguard.db-wal', '--exclude=./groupguard.db-shm', '--transform=s|^\\./|data/|', '.', '-C', archiveBackups, '--transform=s|^snapshot.db$|data/groupguard.db|', 'snapshot.db'], { encoding: 'utf8' });
     assert.equal(tarCreate.status, 0, tarCreate.stderr || 'consistent backup tar assembly failed');
     const tarList = spawnSync('tar', ['-tzf', archivePath], { encoding: 'utf8' });
     assert.equal(tarList.status, 0, tarList.stderr || 'backup archive listing failed');
-    assert.ok(tarList.stdout.split('\\n').includes('data/groupguard.db'));
+    assert.ok(tarList.stdout.split('\n').includes('data/groupguard.db'));
     assert.ok(tarList.stdout.split('\\n').includes('data/state.json'));
     assert.ok(!tarList.stdout.includes('groupguard.db-wal') && !tarList.stdout.includes('groupguard.db-shm'));
   }
