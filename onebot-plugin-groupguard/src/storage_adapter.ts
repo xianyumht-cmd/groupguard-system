@@ -446,9 +446,33 @@ export class StorageAdapter {
         if (Number(result.changes) > 0 && row.outcome !== 'pending') this.addUxRollups(row);
       }
       this.pruneUxRollupsAndFeedback();
-      db.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
-      db.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET ?)').run(maxRows);
+      this.pruneUxQueryRequests(maxRows, 5000);
     });
+  }
+
+  private pruneUxQueryRequests(maxRows = 50000, maxDeleteRows = 5000): number {
+    const db = this.assertReady();
+    const cutoff = Date.now() - 30 * 86400000;
+    let deleted = 0;
+    const batchSize = 500;
+    const maxBatches = Math.max(1, Math.ceil(maxDeleteRows / batchSize));
+    for (let i = 0; i < maxBatches; i += 1) {
+      const count = toNumber(db.prepare(`DELETE FROM ux_query_requests WHERE trace_id IN (
+        SELECT trace_id FROM ux_query_requests WHERE started_at < ? ORDER BY started_at ASC, trace_id ASC LIMIT ?
+      )`).run(cutoff, batchSize)?.changes, 0);
+      deleted += count;
+      if (count < batchSize) break;
+    }
+    let overflow = Math.max(0, toNumber(db.prepare('SELECT COUNT(1) AS c FROM ux_query_requests').get()?.c, 0) - maxRows);
+    for (let i = 0; i < maxBatches && overflow > 0; i += 1) {
+      const count = toNumber(db.prepare(`DELETE FROM ux_query_requests WHERE trace_id IN (
+        SELECT trace_id FROM ux_query_requests ORDER BY started_at ASC, trace_id ASC LIMIT ?
+      )`).run(Math.min(batchSize, overflow))?.changes, 0);
+      deleted += count;
+      overflow -= count;
+      if (count < batchSize) break;
+    }
+    return deleted;
   }
 
   private addUxRollups(row: QueryRecord): void {
@@ -1844,14 +1868,14 @@ export class StorageAdapter {
     const basePolicy = { ...this.auditRetentionPolicy, ...policy };
     const maxAgeDays = Math.max(1, Math.min(3650, toNumber(basePolicy.maxAgeDays, 30)));
     const maxRows = Math.max(100, Math.min(1000000, toNumber(basePolicy.maxRows, 20000)));
-    const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - maxAgeDays * 86400000;
     return this.runInTransaction(() => {
       let deleted = 0;
-      const oldIds = db.prepare('SELECT id FROM audit_events WHERE created_at < ?').all(cutoff) as Array<{ id: number }>;
+      const oldIds = db.prepare('SELECT id FROM audit_events WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT 5000').all(cutoff) as Array<{ id: number }>;
       const countRow = db.prepare('SELECT COUNT(1) AS c FROM audit_events WHERE created_at >= ?').get(cutoff);
       const overflow = Math.max(0, toNumber(countRow?.c, 0) - maxRows);
-      const overflowIds = overflow > 0
-        ? db.prepare('SELECT id FROM audit_events WHERE created_at >= ? ORDER BY created_at ASC, id ASC LIMIT ?').all(cutoff, overflow) as Array<{ id: number }>
+      const overflowIds = overflow > 0 && oldIds.length < 5000
+        ? db.prepare('SELECT id FROM audit_events WHERE created_at >= ? ORDER BY created_at ASC, id ASC LIMIT ?').all(cutoff, Math.min(5000 - oldIds.length, overflow)) as Array<{ id: number }>
         : [];
       const ids = [...oldIds, ...overflowIds].map(row => Number(row.id)).filter(Number.isSafeInteger);
       for (let offset = 0; offset < ids.length; offset += 500) {
@@ -1860,13 +1884,13 @@ export class StorageAdapter {
         deleted += toNumber(db.prepare(`DELETE FROM audit_event_links WHERE audit_event_id IN (${placeholders})`).run(...batch)?.changes, 0);
         deleted += toNumber(db.prepare(`DELETE FROM audit_events WHERE id IN (${placeholders})`).run(...batch)?.changes, 0);
       }
-      deleted += toNumber(db.prepare('DELETE FROM audit_event_links WHERE audit_event_id NOT IN (SELECT id FROM audit_events)').run()?.changes, 0);
-      deleted += toNumber(db.prepare('DELETE FROM bot_send_events WHERE created_at < ?').run(cutoff)?.changes, 0);
+      deleted += toNumber(db.prepare('DELETE FROM audit_event_links WHERE rowid IN (SELECT rowid FROM audit_event_links WHERE audit_event_id NOT IN (SELECT id FROM audit_events) LIMIT 5000)').run()?.changes, 0);
+      deleted += toNumber(db.prepare('DELETE FROM bot_send_events WHERE id IN (SELECT id FROM bot_send_events WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT 5000)').run(cutoff)?.changes, 0);
       const sendCount = toNumber(db.prepare('SELECT COUNT(1) AS c FROM bot_send_events').get()?.c, 0);
       if (sendCount > maxRows) {
         deleted += toNumber(db.prepare(`DELETE FROM bot_send_events WHERE id IN (
           SELECT id FROM bot_send_events ORDER BY created_at ASC, id ASC LIMIT ?
-        )`).run(sendCount - maxRows)?.changes, 0);
+        )`).run(Math.min(5000, sendCount - maxRows))?.changes, 0);
       }
       return deleted;
     });
@@ -1877,22 +1901,27 @@ export class StorageAdapter {
     const basePolicy = { ...this.actionQueueEventRetentionPolicy, ...policy };
     const maxAgeDays = Math.max(1, Math.min(3650, toNumber(basePolicy.maxAgeDays, 7)));
     const maxRows = Math.max(100, Math.min(1000000, toNumber(basePolicy.maxRows, 50000)));
-    const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
-    let deleted = 0;
-    const oldRows = db.prepare('DELETE FROM action_queue_events WHERE created_at < ?').run(cutoff);
-    deleted += toNumber(oldRows?.changes, 0);
-    const countRow = db.prepare('SELECT COUNT(1) AS c FROM action_queue_events').get();
-    const overflow = toNumber(countRow?.c, 0) - maxRows;
-    if (overflow > 0) {
-      const overflowRows = db.prepare(`DELETE FROM action_queue_events
-        WHERE id IN (
-          SELECT id FROM action_queue_events
-          ORDER BY created_at ASC, id ASC
-          LIMIT ?
-        )`).run(overflow);
-      deleted += toNumber(overflowRows?.changes, 0);
-    }
-    return deleted;
+    const cutoff = Date.now() - maxAgeDays * 86400000;
+    return this.runInTransaction(() => {
+      let deleted = 0;
+      for (let i = 0; i < 10; i += 1) {
+        const count = toNumber(db.prepare(`DELETE FROM action_queue_events WHERE id IN (
+          SELECT id FROM action_queue_events WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT 500
+        )`).run(cutoff)?.changes, 0);
+        deleted += count;
+        if (count < 500) break;
+      }
+      let overflow = Math.max(0, toNumber(db.prepare('SELECT COUNT(1) AS c FROM action_queue_events').get()?.c, 0) - maxRows);
+      for (let i = 0; i < 10 && overflow > 0; i += 1) {
+        const count = toNumber(db.prepare(`DELETE FROM action_queue_events WHERE id IN (
+          SELECT id FROM action_queue_events ORDER BY created_at ASC, id ASC LIMIT 500
+        )`).run()?.changes, 0);
+        deleted += count;
+        overflow -= count;
+        if (count < 500) break;
+      }
+      return deleted;
+    });
   }
 
   private pruneAuditEventsIfDue(): void {
@@ -2267,8 +2296,7 @@ export class StorageAdapter {
     const auditDeleted = this.pruneAuditEvents();
     const queueDeleted = this.pruneActionQueueEvents();
     const uxDb = this.assertReady();
-    uxDb.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
-    uxDb.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET 50000)').run();
+    this.pruneUxQueryRequests(50000, 5000);
     this.lastUxPruneAt = 0;
     this.pruneUxRollupsAndFeedback();
     this.cleanupSelfRecallTasks(3 * 86400000);
@@ -2289,7 +2317,7 @@ export class StorageAdapter {
     const db = this.assertReady();
     const result = db.prepare(`UPDATE join_logs SET answer = '',
       reason = CASE WHEN reason LIKE '%期望:%' OR reason LIKE '%实际:%' THEN '暗号验证失败' ELSE reason END
-      WHERE answer <> '' OR reason LIKE '%期望:%' OR reason LIKE '%实际:%'`).run();
+      WHERE id IN (SELECT id FROM join_logs WHERE answer <> '' OR reason LIKE '%期望:%' OR reason LIKE '%实际:%' ORDER BY timestamp ASC, id ASC LIMIT 5000)`).run();
     return toNumber(result?.changes, 0);
   }
 
