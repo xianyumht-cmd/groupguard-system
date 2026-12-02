@@ -288,39 +288,61 @@ export class StorageLifecycleService {
 
   async runNow(paths = this.requirePaths()): Promise<Record<string, unknown>> {
     if (this.running) return this.running;
-    this.running = (async () => {
+    const task = (async () => {
       const startedAt = Date.now();
-      const database = storageAdapter.runStorageMaintenance();
-      const checkpoint = storageAdapter.checkpointWal('PASSIVE');
-      const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate).slice(0, MAX_BACKUP_DELETIONS_PER_PASS);
-      let removedBackups = 0;
-      let removedBackupBytes = 0;
-      for (const item of candidates as any[]) {
-        const target = path.resolve(String(item.fullPath || ''));
-        if (path.dirname(target) !== path.resolve(paths.backupDir)) continue;
-        const stat = safeStat(target);
-        if (!stat || stat.isSymbolicLink()) continue;
-        const name = path.basename(target);
-        if (!/^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(name)
-          && !/^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(name)
-          && !/^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(name)) continue;
-        fs.rmSync(target, { recursive: true, force: false });
-        removedBackups += 1;
-        removedBackupBytes += Number(item.sizeBytes || 0);
+      let stage = 'database';
+      let database: any = null;
+      let checkpoint: any = null;
+      let removedCount = 0;
+      let removedBytes = 0;
+      try {
+        database = storageAdapter.runStorageMaintenance();
+        stage = 'wal_checkpoint';
+        checkpoint = storageAdapter.checkpointWal('PASSIVE');
+        stage = 'backup_rotation';
+        const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate).slice(0, MAX_BACKUP_DELETIONS_PER_PASS);
+        for (const item of candidates) {
+          const name = path.basename(item.fullPath);
+          const stat = fs.lstatSync(item.fullPath);
+          const isWebUi = /^webui-\d{8}-\d{6}-[A-Za-z0-9_-]+$/.test(name) && stat.isDirectory();
+          const isManual = /^manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz$/.test(name) && stat.isFile();
+          const isIncompleteWebUi = /^webui-\d{8}-\d{6}-[A-Za-z0-9_-]+$/.test(name) && stat.isDirectory();
+          const isOrphanSnapshot = /^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(name) && stat.isFile();
+          if (!isWebUi && !isManual && !isIncompleteWebUi && !isOrphanSnapshot) continue;
+          fs.rmSync(item.fullPath, { recursive: true, force: false });
+          removedCount += 1;
+          removedBytes += Number(item.sizeBytes || 0);
+        }
+        const result = {
+          status: 'success',
+          startedAt,
+          completedAt: Date.now(),
+          database,
+          checkpoint,
+          backups: { removedCount, removedBytes, candidates: candidates.length },
+        };
+        storageAdapter.appendStorageMaintenanceHistory(result);
+        this.logger.info('storage maintenance completed', { rows: database.totalDeletedRows, backups: removedCount, bytes: removedBytes });
+        return result;
+      } catch (error) {
+        const result = {
+          status: 'failed',
+          startedAt,
+          completedAt: Date.now(),
+          stage,
+          database,
+          checkpoint,
+          backups: { removedCount, removedBytes },
+          error: String((error as Error)?.message || error).slice(0, 500),
+        };
+        try { storageAdapter.appendStorageMaintenanceHistory(result); } catch { /* preserve the original failure */ }
+        this.logger.warn('storage maintenance failed', { stage, error: result.error });
+        throw error;
       }
-      const result = {
-        status: 'completed',
-        startedAt,
-        completedAt: Date.now(),
-        database,
-        checkpoint,
-        backups: { removedCount: removedBackups, removedBytes: removedBackupBytes },
-      };
-      storageAdapter.appendStorageMaintenanceHistory(result);
-      this.logger.info(`存储生命周期维护完成 rows=${database.totalDeletedRows} backups=${removedBackups} checkpointed=${checkpoint.checkpointedFrames}/${checkpoint.logFrames}`);
-      return result;
-    })().finally(() => { this.running = null; });
-    return this.running;
+    })();
+    this.running = task;
+    try { return await task; }
+    finally { this.running = null; }
   }
 
   private async runScheduled(): Promise<void> {
