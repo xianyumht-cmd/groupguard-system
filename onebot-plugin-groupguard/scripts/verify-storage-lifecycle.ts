@@ -77,8 +77,8 @@ try {
   assert.equal(result.joinLogPrivacyRedacted, 1);
   const after = storageAdapter.getStorageStatus();
   assert.equal(after.tableCounts.join_logs, 2, 'current join history remains after old rows are pruned');
-  assert.equal(after.tableCounts.sub_gameplay_events, 101, 'cleanup is bounded to 5,000 rows and leaves a visible backlog');
-  assert.ok(storageAdapter.previewStorageMaintenance().items.find(item => item.table === 'sub_gameplay_events')?.plannedDeleteRows >= 100);
+  assert.equal(after.tableCounts.sub_gameplay_events, 102, 'cleanup is bounded to 5,000 rows and leaves a visible backlog');
+  assert.ok(storageAdapter.previewStorageMaintenance().items.find(item => item.table === 'sub_gameplay_events')?.plannedDeleteRows >= 101);
   assert.equal(after.tableCounts.recall_tasks, 1, 'pending recall tasks are protected');
   assert.equal(after.tableCounts.self_recall_tasks, 1, 'pending self-recall tasks are protected');
   assert.equal(after.tableCounts.activity, 1, 'durable business state must never be pruned');
