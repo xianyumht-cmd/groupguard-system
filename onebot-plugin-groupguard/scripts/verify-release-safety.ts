@@ -49,7 +49,7 @@ for (const marker of [
   'PRAGMA integrity_check',
   "--exclude='./groupguard.db-wal'",
   "--exclude='./groupguard.db-shm'",
-  'if [ -f package.json ]',
+  'if [ -f "$app/package.json" ]',
   'umask 077',
   'tar -tzf',
   'chmod 600',
