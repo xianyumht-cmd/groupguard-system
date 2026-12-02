@@ -131,6 +131,7 @@ try {
   const incompleteBackup = path.join(backupDir, 'webui-20261129-010203-incomplete');
   fs.mkdirSync(incompleteBackup);
   fs.writeFileSync(path.join(incompleteBackup, 'partial.bin'), 'partial');
+  fs.utimesSync(incompleteBackup, oldOrphanTime, oldOrphanTime);
   const rotationPreview = storageLifecycleService.preview(paths);
   assert.equal(rotationPreview.backups.candidateCount, 3, 'overflow managed backup, old orphan snapshot and old incomplete snapshot should be selected');
 
