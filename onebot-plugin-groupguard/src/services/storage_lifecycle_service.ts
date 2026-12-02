@@ -111,8 +111,10 @@ function diskUsage(rootPath: string) {
 function backupCandidates(backupDir: string) {
   const root = path.resolve(backupDir);
   const now = Date.now();
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  const rootStat = safeStat(root);
+  if (!rootStat) return [];
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('storage_backup_directory_invalid');
+  const entries = fs.readdirSync(root, { withFileTypes: true });
   const managed = entries.flatMap(entry => {
     const fullPath = path.join(root, entry.name);
     const stat = safeStat(fullPath);
@@ -304,10 +306,11 @@ export class StorageLifecycleService {
         for (const item of candidates) {
           const name = path.basename(item.fullPath);
           const stat = fs.lstatSync(item.fullPath);
-          const isWebUi = /^webui-\d{8}-\d{6}-[A-Za-z0-9_-]+$/.test(name) && stat.isDirectory();
-          const isManual = /^manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz$/.test(name) && stat.isFile();
-          const isIncompleteWebUi = /^webui-\d{8}-\d{6}-[A-Za-z0-9_-]+$/.test(name) && stat.isDirectory();
-          const isOrphanSnapshot = /^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(name) && stat.isFile();
+          const kind = String(item.kind || '');
+          const isWebUi = kind === 'webui' && /^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(name) && stat.isDirectory();
+          const isManual = kind === 'manual' && /^manual-\d{8}-\d{6}(?:-[A-Fa-f0-9]{8})?\.tgz$/.test(name) && stat.isFile();
+          const isIncompleteWebUi = kind === 'incomplete_webui' && /^webui-\d{8}-\d{6}(?:-[A-Za-z0-9_-]+)?$/.test(name) && stat.isDirectory();
+          const isOrphanSnapshot = kind === 'orphan_snapshot' && /^\.manual-manual-\d{8}-\d{6}-[A-Fa-f0-9]{8}\.tgz-db\.sqlite$/.test(name) && stat.isFile();
           if (!isWebUi && !isManual && !isIncompleteWebUi && !isOrphanSnapshot) continue;
           fs.rmSync(item.fullPath, { recursive: true, force: false });
           removedCount += 1;
