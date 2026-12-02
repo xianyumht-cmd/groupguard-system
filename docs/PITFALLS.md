@@ -260,3 +260,16 @@ A writable cwd did not prove it was the running application root. A manifest tha
 - Remove guarded updater-owned staging directories on every failure path.
 - Keep rollback only until the new worker reports the exact target commit, then clean it through an owned-path guard.
 - Verify token forwarding, archive validation, managed entry, completion and rollback with behavior tests, not only source strings.
+
+
+## Storage lifecycle pitfalls (2026-12-02)
+
+- A successful tar/gzip checksum does not make a live SQLite DB/WAL/SHM copy consistent. Use VACUUM INTO and verify the snapshot with PRAGMA integrity_check.
+- SQL DELETE does not necessarily shrink the SQLite file. Free pages are reusable; monitor DB bytes, WAL bytes and freelist bytes separately. Do not run live blocking VACUUM as routine cleanup.
+- Cleanup must not be tied only to unrelated business writes. The lifecycle scheduler is independent, explicit, disabled by default, and bounded per pass.
+- Never apply retention to durable business tables, active/pending jobs, authorization state, or arbitrary files.
+- A directory count or top-level stat is not a recursive size measurement. Storage inventory walks bounded directory entries and skips symlinks.
+- Backup retention must match only exact managed names and preserve the newest valid backup. Incomplete snapshots and abandoned temporary snapshot files get a grace period before cleanup.
+- Moving JSON stores into dataDir without legacy fallback can silently reset plugin runtime state. The command-plugin store must migrate the previous config-root file.
+- Do not ignore the entire data/ source directory: data/pianzi-index.js is a checked-in asset. Ignore only host-owned runtime files and folders.
+- Removing current runtime files from Git does not erase older public Git objects. Do not claim historical data has been purged without a separately approved history rewrite.

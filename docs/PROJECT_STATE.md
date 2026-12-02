@@ -2,7 +2,16 @@
 
 Updated: 2026-12-02
 
-## GG-UX-001 (2026-12-02) — release candidate, PR #99
+## Current repository and release state
+
+- Production source branch: main at 580f9176d275ca4bff7202162f790cef895c6bee.
+- Product code merge for GG-UX-001: 4a5e44a3a12e36e21de2d31739c5180229aee1e8; the current main head is the subsequent automated plugin.json metadata commit.
+- PR #99 is merged. Its main-push GroupGuard CI, GroupGuard Build, Build & Release Plugins, and SnowLuma Service Build runs passed; browser acceptance passed 16/16 on the exact PR candidate.
+- The updater artifact verified for the merged code is artifact 15519181223 from GroupGuard Build run 46706659808 (1,467,179 bytes; SHA-256 96e3cf9136c0bbe7679e59653391071433bb81447e6ec5e7265d962f5c387b02).
+- Actual production runtime deployment/version has not been independently verified; CI success is not runtime deployment evidence.
+- Open historical PRs #56 (query delivery observability) and #97 (overview output parity) remain open and were not merged by GG-UX-001.
+
+## GG-UX-001 (2026-12-02) — merged to main via PR #99
 
 Fresh-main implementation replaces the need to merge historical PR #56. The candidate implements T0–T9 lifecycle tracing, actual OneBot confirmation, bounded SQLite persistence/recovery and rollups, HMAC group aliases, authenticated experience dashboard, structured feedback, version comparisons, deterministic issue detection and privacy-safe JSON task evidence export. Production dependency audit was repaired using a registry-generated lockfile (Jimp 1.7.0, undici 7.30.1); full CI/build/browser acceptance passed at candidate commit 1196b46105e2ba0567185f65d0ccbed4ea327873. Subsequent changes require their own exact-head verification. Main push build and unexpired self-update artifact, not this document, establish release readiness.
 
@@ -28,27 +37,12 @@ Do not automatically reopen completed findings from old chat notes. Start future
 
 ## Canonical repository state
 
-- Repository: `xianyumht-cmd/groupguard-system`.
-- Branch: `main`.
-- Phase-closeout PR #94 merged as `8e8cc4703265734505af93e694e2768c78484782` and added the canonical `docs/AI_CONTEXT.md` plus this compressed current-state record.
-- No GitHub Actions runs were triggered for exact docs-only merge `8e8cc470...`.
-- Historical September accepted runtime/artifact commit was `ca40e3159b374589bdf3403b2030bd773b1ce5d2` (PR #93 / GG-AUD-006).
-- Plugin release #203 created metadata-only child `e21535728a9a3e8a47020a6af9f06d7efd0b3c41`; it changes only `plugin.json.updateTime`.
-
-Exact-main verification for `ca40e315...` succeeded:
-
-- GroupGuard CI #974 — run `35138970422`;
-- GroupGuard Build #978 — run `35138970437`;
-- Build SnowLuma Service #138 — run `35138970413`;
-- Build & Release Plugins #203 — run `35138970283`.
-
-Accepted Build #978 artifacts:
-
-- self-update artifact `10464074840`, size `1,408,821` bytes, SHA-256 `81b464c2c756e1c2ef718f09ae2a56b5f4a1982696aa7a0c520e6659a0bb363b`, expires `2026-10-16T19:12:26Z`;
-- deployment bundle `10464860135`, size `1,316,472` bytes, SHA-256 `873f6a7e06d19dbd99ee8caa29f3c25edf5ee82f3c8d9f95e2371b43c666a9ff`, expires `2026-12-15T19:10:44Z`;
-- build log `10464439529`, size `2,528` bytes, SHA-256 `a60d472eeea7e8af284a7495026afa1ad04f301e04598bbf5d18e764a9441d87`, expires `2026-12-15T19:10:44Z`.
-
-Repository `main`, accepted runtime artifact, Windows checkout and each ARM runtime are separate evidence states.
+- main remains the only production source branch.
+- Current main: 580f9176d275ca4bff7202162f790cef895c6bee.
+- PR #99 merged code commit: 4a5e44a3a12e36e21de2d31739c5180229aee1e8.
+- Automated metadata commit 580f9176 changes the release plugin metadata only.
+- PR #56 and PR #97 remain open; neither is assumed compatible or ready to merge.
+- GG-STORAGE-001 is developed independently from the current main baseline; no direct production-branch edits are permitted.
 
 ## Production rollout evidence
 
@@ -107,12 +101,4 @@ Do not start these automatically:
 
 ## Next operation
 
-This engineering phase is closed.
-
-The next task should be one of these explicit scopes only:
-
-1. **production acceptance closeout** — rotate the exposed GitHub PAT, refresh/verify exact running commit + health on 89, complete and verify 121 if still pending, and record both host identities; or
-2. **PR #56 review** — freshly rebase/reconcile its old observability branch against current `main`, then decide whether that performance instrumentation is still wanted; or
-3. **new product/maintenance work** — start from current `main` and one bounded requirement.
-
-Do not resume broad audit mode unless new current-main evidence justifies it.
+Complete GG-STORAGE-001 on the isolated branch feat/gg-storage-lifecycle-20261202 and draft PR #100. Required gates: storage lifecycle integration tests, shell/Node backup worker syntax tests, archive layout checks, existing GroupGuard CI/build, and browser acceptance. Keep automatic cleanup disabled by default; do not deploy or restart production until the exact-main release artifact is verified and a staging restore rehearsal is complete.
