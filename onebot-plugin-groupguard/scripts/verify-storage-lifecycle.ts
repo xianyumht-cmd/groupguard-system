@@ -159,7 +159,7 @@ try {
     const tarList = spawnSync('tar', ['-tzf', archivePath], { encoding: 'utf8' });
     assert.equal(tarList.status, 0, tarList.stderr || 'backup archive listing failed');
     assert.ok(tarList.stdout.split('\n').includes('data/groupguard.db'));
-    assert.ok(tarList.stdout.split('\\n').includes('data/state.json'));
+    assert.ok(tarList.stdout.split('\n').includes('data/state.json'));
     assert.ok(!tarList.stdout.includes('groupguard.db-wal') && !tarList.stdout.includes('groupguard.db-shm'));
   }
   const summary = summarizeDirectory(dataDir);
