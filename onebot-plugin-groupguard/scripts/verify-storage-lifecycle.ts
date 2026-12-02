@@ -155,7 +155,7 @@ try {
   fs.writeFileSync(invalidBackupPath, 'not a directory');
   await assert.rejects(
     () => storageLifecycleService.runNow({ ...paths, backupDir: invalidBackupPath }),
-    /ENOTDIR|not a directory/i,
+    /storage_backup_directory_invalid/,
   );
   const maintenanceHistory = storageAdapter.getStorageMaintenanceHistory();
   assert.equal(maintenanceHistory[0].status, 'failed', 'failed maintenance must be persisted in history');
