@@ -130,13 +130,13 @@ try {
   const nodeWorker = backupScript.match(/\$nodeScript = @'\r?\n([\s\S]*?)\r?\n'@/);
   assert.ok(nodeWorker, 'embedded Node snapshot worker must exist');
   const nodeWorkerPath = path.join(root, 'backup-worker-check.cjs');
-  fs.writeFileSync(nodeWorkerPath, nodeWorker![1].replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n'));
+  fs.writeFileSync(nodeWorkerPath, nodeWorker![1].replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
   const nodeSyntax = spawnSync(process.execPath, ['--check', nodeWorkerPath], { encoding: 'utf8' });
   assert.equal(nodeSyntax.status, 0, nodeSyntax.stderr || 'embedded Node worker syntax check failed');
   if (process.platform === 'linux') {
     const shellWorker = backupScript.match(/\$script = @'\r?\n([\s\S]*?)\r?\n'@/);
     assert.ok(shellWorker, 'remote shell worker must exist');
-    const shellSyntax = spawnSync('sh', ['-n'], { input: shellWorker![1].replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n'), encoding: 'utf8' });
+    const shellSyntax = spawnSync('sh', ['-n'], { input: shellWorker![1].replace(/\r\n/g, '\n').replace(/\r/g, '\n'), encoding: 'utf8' });
     assert.equal(shellSyntax.status, 0, shellSyntax.stderr || 'remote shell worker syntax check failed');
     const archiveRoot = path.join(root, 'archive-contract');
     const archiveApp = path.join(archiveRoot, 'app');
