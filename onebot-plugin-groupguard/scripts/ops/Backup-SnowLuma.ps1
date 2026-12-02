@@ -1,13 +1,15 @@
 param(
   [string]$HostName = "192.168.3.89",
   [string]$User = "root",
-  [string]$RemoteAppDir = "/mnt/sda1/groupguard/app"
+  [string]$RemoteAppDir = "/mnt/sda1/groupguard/app",
+  [string]$ContainerName = "groupguard-snowluma"
 )
 
 $ErrorActionPreference = "Stop"
 if (
   $HostName -notmatch "^[A-Za-z0-9.-]+$" -or
   $User -notmatch "^[A-Za-z0-9._-]+$" -or
+  $ContainerName -notmatch "^[A-Za-z0-9._-]+$" -or
   $RemoteAppDir -notmatch "^/[A-Za-z0-9._/-]+$" -or
   $RemoteAppDir -eq "/" -or
   $RemoteAppDir.Contains("..") -or
@@ -19,50 +21,117 @@ if (
 $stamp = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 $archiveName = "backups/manual-$stamp.tgz"
 $temporaryName = "backups/.manual-$stamp.tgz.tmp"
-$target = "${User}@${HostName}"
+$target = "\${User}@\${HostName}"
+$nodeScript = @'
+const fs=require('node:fs');
+const path=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
+const source=path.resolve(process.argv[1]||'');
+const target=path.resolve(process.argv[2]||'');
+if(!source||!target||source===target||!fs.existsSync(source)||fs.existsSync(target))throw new Error('invalid_snapshot_paths');
+const db=new DatabaseSync(source);
+try{db.exec('PRAGMA busy_timeout=15000');db.exec("VACUUM INTO '"+target.replace(/'/g,"''")+"'");}finally{db.close();}
+const verify=new DatabaseSync(target);
+try{const row=verify.prepare('PRAGMA integrity_check').get();if(!row||!Object.values(row).some(value=>String(value).toLowerCase()==='ok'))throw new Error('snapshot_integrity_check_failed');}finally{verify.close();}
+console.log('database_integrity_check=ok');
+'@
+$nodeScriptBase64 = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($nodeScript))
 $script = @'
 set -eu
 app="$1"
 archive_name="$2"
 temporary_name="$3"
+container="$4"
+node_script_b64="$5"
 case "$app" in
   /mnt/sda1/groupguard/*) ;;
   *) echo "unsafe remote app path" >&2; exit 20 ;;
 esac
 cd "$app"
-test -f config/config.json
 test -d config
-test -d data
+test -f config/config.json
 test -d dist
 command -v sha256sum >/dev/null
 command -v tar >/dev/null
-mkdir -p backups
+command -v docker >/dev/null
+command -v realpath >/dev/null
+app_real="$(realpath "$app")"
+container_running="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)"
+[ "$container_running" = "true" ] || { echo "GroupGuard container is not running; consistent online snapshot unavailable" >&2; exit 21; }
+app_mount="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$container")"
+[ -n "$app_mount" ] && [ "$(realpath "$app_mount")" = "$app_real" ] || { echo "container /app mount does not match RemoteAppDir" >&2; exit 22; }
+container_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")"
+data_dir="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_DATA_DIR=//p' | tail -n 1)"
+backup_dir="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_BACKUP_DIR=//p' | tail -n 1)"
+[ -n "$data_dir" ] || data_dir="/app/data"
+[ -n "$backup_dir" ] || backup_dir="/app/backups"
+case "$data_dir" in /app/*) ;; *) echo "GROUPGUARD_DATA_DIR must be under /app for this backup target" >&2; exit 23 ;; esac
+case "$backup_dir" in /app/*) ;; *) echo "GROUPGUARD_BACKUP_DIR must be under /app for this backup target" >&2; exit 24 ;; esac
+data_rel="\${data_dir#/app/}"
+backup_rel="\${backup_dir#/app/}"
+case "$data_rel" in ""|*..*|/*) echo "unsafe data directory" >&2; exit 25 ;; esac
+case "$backup_rel" in ""|*..*|/*) echo "unsafe backup directory" >&2; exit 26 ;; esac
+data_host="$app/$data_rel"
+backup_host="$app/$backup_rel"
+test -d "$data_host"
+mkdir -p "$backup_host"
+mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
+for destination in $mount_destinations; do
+  case "$destination" in
+    /app/*)
+      case "$data_dir" in "$destination"|"$destination"/*) echo "data directory is a nested Docker mount; refusing incomplete host archive" >&2; exit 27 ;; esac
+      case "$backup_dir" in "$destination"|"$destination"/*) echo "backup directory is a nested Docker mount; refusing incomplete host archive" >&2; exit 28 ;; esac
+      ;;
+  esac
+done
+snapshot_name=".manual-\${archive_name##*/}-db.sqlite"
+snapshot_container="$backup_dir/$snapshot_name"
+snapshot_host="$backup_host/$snapshot_name"
+archive_host="$app/$archive_name"
+temporary_host="$app/$temporary_name"
+mkdir -p "$(dirname "$archive_host")"
 umask 077
-test ! -e "$archive_name"
-rm -f -- "$temporary_name"
-set -- config data dist
-package_present=false
+test ! -e "$archive_host"
+rm -f -- "$temporary_host" "$snapshot_host"
+cleanup() { rm -f -- "$temporary_host" "$snapshot_host" "$temporary_host.list"; }
+trap cleanup EXIT
+node_script="$(printf '%s' "$node_script_b64" | base64 -d)"
+docker exec "$container" node -e "$node_script" "$data_dir/groupguard.db" "$snapshot_container"
+test -s "$snapshot_host"
 if [ -f package.json ]; then
-  set -- "$@" package.json
+  tar -czf "$temporary_host" -C "$app" config dist package.json \
+    -C "$data_host" --exclude='./groupguard.db' --exclude='./groupguard.db-wal' --exclude='./groupguard.db-shm' --transform="s|^\./|$data_rel/|" . \
+    -C "$backup_host" --transform="s|^$snapshot_name$|$data_rel/groupguard.db|" "$snapshot_name"
   package_present=true
+else
+  tar -czf "$temporary_host" -C "$app" config dist \
+    -C "$data_host" --exclude='./groupguard.db' --exclude='./groupguard.db-wal' --exclude='./groupguard.db-shm' --transform="s|^\./|$data_rel/|" . \
+    -C "$backup_host" --transform="s|^$snapshot_name$|$data_rel/groupguard.db|" "$snapshot_name"
+  package_present=false
 fi
-tar -czf "$temporary_name" -- "$@"
-tar -tzf "$temporary_name" >/dev/null
-tar -tzf "$temporary_name" | grep -q '^config/config.json$'
-tar -tzf "$temporary_name" | grep -q '^data/'
-tar -tzf "$temporary_name" | grep -q '^dist/'
-chmod 600 "$temporary_name"
-mv -- "$temporary_name" "$archive_name"
-sha256sum "$archive_name" | awk '{print "backup_sha256=" $1}'
+tar -tzf "$temporary_host" > "$temporary_host.list"
+grep -q '^config/config.json$' "$temporary_host.list"
+grep -q "^$data_rel/groupguard.db$" "$temporary_host.list"
+grep -q '^dist/' "$temporary_host.list"
+if grep -q "^$data_rel/groupguard.db-wal$\|^$data_rel/groupguard.db-shm$" "$temporary_host.list"; then
+  echo "archive unexpectedly contains live SQLite sidecars" >&2
+  exit 29
+fi
+chmod 600 "$temporary_host"
+mv -- "$temporary_host" "$archive_host"
+rm -f -- "$snapshot_host" "$temporary_host.list"
+trap - EXIT
+sha256sum "$archive_host" | awk '{print "backup_sha256=" $1}'
 printf 'backup_package_json_present=%s\n' "$package_present"
+printf 'backup_database_snapshot=vacuum_into_integrity_check_ok\n'
 '@
-$normalizedScript = $script.Replace("`r`n", "`n")
+$normalizedScript = $script -replace "\r\n", "\n"
 $scriptBase64 = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($normalizedScript))
-$command = "printf '%s' '$scriptBase64' | base64 -d | sh -s -- '$RemoteAppDir' '$archiveName' '$temporaryName'"
+$command = "printf '%s' '$scriptBase64' | base64 -d | sh -s -- '$RemoteAppDir' '$archiveName' '$temporaryName' '$ContainerName' '$nodeScriptBase64'"
 
-Write-Host "Creating verified remote backup: $RemoteAppDir/$archiveName"
+Write-Host "Creating verified consistent remote backup: $RemoteAppDir/$archiveName"
 & ssh $target $command
 if ($LASTEXITCODE -ne 0) {
   throw "SnowLuma backup failed with exit code $LASTEXITCODE."
 }
-Write-Host "Backup complete: $RemoteAppDir/$archiveName (config, data, dist, and package.json when present; mode 0600)"
+Write-Host "Backup complete: $RemoteAppDir/$archiveName (live SQLite copied through VACUUM INTO and integrity-checked; raw DB/WAL/SHM excluded)"
