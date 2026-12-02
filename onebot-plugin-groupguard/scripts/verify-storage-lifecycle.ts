@@ -48,7 +48,7 @@ try {
     .run('group-a','legacy-user','legacy-secret',0,'reject','暗号错误 (期望: old-secret, 实际: attempt)',now);
   legacy.prepare('INSERT INTO activity(group_id,user_id,msg_count,last_active,msg_count_today,last_active_day) VALUES (?,?,?,?,?,?)')
     .run('group-a','business-user',12,now,2,new Date(now).toISOString().slice(0,10));
-  const gameplayInsert = legacy.prepare('INSERT INTO sub_gameplay_events(group_id,module,action,actor_id,target_id,amount,status,detail,payload,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
+  const gameplayInsert = legacy.prepare('INSERT INTO sub_gameplay_events(group_id,module,action,actor_id,target_id,amount,status,detail,payload_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
   legacy.exec('BEGIN');
   for (let i = 0; i < 5100; i += 1) {
     gameplayInsert.run('group-a','test','old-batch','','',0,'','', '{}', now - 100 * 86400000);
