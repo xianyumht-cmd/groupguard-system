@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { contextStateService } from '../src/core/state-services/context_state_service.ts';
 import { storageAdapter } from '../src/storage_adapter.ts';
-import { storageLifecycleService, createConsistentSqliteSnapshot, summarizeDirectory } from '../src/services/storage_lifecycle_service.ts';
+import { storageLifecycleService, createConsistentSqliteSnapshot, summarizeDirectory, assertStorageCapacity } from '../src/services/storage_lifecycle_service.ts';
 import { createSnapshot } from '../src/standalone/admin/backup_api.ts';
 
 const require = createRequire(import.meta.url);
@@ -48,18 +48,35 @@ try {
     .run('group-a','legacy-user','legacy-secret',0,'reject','暗号错误 (期望: old-secret, 实际: attempt)',now);
   legacy.prepare('INSERT INTO activity(group_id,user_id,msg_count,last_active,msg_count_today,last_active_day) VALUES (?,?,?,?,?,?)')
     .run('group-a','business-user',12,now,2,new Date(now).toISOString().slice(0,10));
+  const gameplayInsert = legacy.prepare('INSERT INTO sub_gameplay_events(group_id,module,action,actor_id,target_id,amount,status,detail,payload,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
+  legacy.exec('BEGIN');
+  for (let i = 0; i < 5100; i += 1) {
+    gameplayInsert.run('group-a','test','old-batch','','',0,'','', '{}', now - 100 * 86400000);
+  }
+  legacy.exec('COMMIT');
+  const insertRecall = legacy.prepare('INSERT INTO recall_tasks(task_id,group_id,message_id,target_user_id,reason,status,created_at,due_at,next_retry_at,attempt_count,max_attempts,last_code,last_error,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  insertRecall.run('pending-recall','group-a','message-a','','test','pending',now-10*86400000,now-9*86400000,now-8*86400000,0,2,'','',now-10*86400000);
+  insertRecall.run('old-success-recall','group-a','message-b','','test','success',now-10*86400000,now-9*86400000,now-8*86400000,1,2,'','',now-4*86400000);
+  const insertSelfRecall = legacy.prepare('INSERT INTO self_recall_tasks(task_id,group_id,message_id,reason,source,status,created_at,due_at,next_retry_at,attempt_count,max_attempts,last_code,last_error,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+  insertSelfRecall.run('pending-self-recall','group-a','message-c','test','test','pending',now-10*86400000,now-9*86400000,now-8*86400000,0,2,'','',now-10*86400000);
+  insertSelfRecall.run('old-failed-self-recall','group-a','message-d','test','test','failed',now-10*86400000,now-9*86400000,now-8*86400000,2,2,'','',now-4*86400000);
   legacy.close();
 
   const preview = storageAdapter.previewStorageMaintenance();
   assert.ok(preview.items.find(item => item.table === 'join_logs')?.plannedDeleteRows >= 1);
   assert.ok(preview.items.find(item => item.table === 'sub_gameplay_events')?.plannedDeleteRows >= 1);
   assert.equal(preview.privacyRedactionRows, 1, 'legacy passphrase evidence must be redacted');
+  assert.equal(preview.terminalTasks.recall_tasks, 1);
+  assert.equal(preview.terminalTasks.self_recall_tasks, 1);
   const result = storageAdapter.runStorageMaintenance();
-  assert.ok(result.totalDeletedRows >= 2);
+  assert.ok(result.totalDeletedRows >= 5000, 'maintenance must make bounded progress through large history backlogs');
   assert.equal(result.joinLogPrivacyRedacted, 1);
   const after = storageAdapter.getStorageStatus();
   assert.equal(after.tableCounts.join_logs, 2, 'current join history remains after old rows are pruned');
-  assert.equal(after.tableCounts.sub_gameplay_events, 1, 'current gameplay history remains');
+  assert.equal(after.tableCounts.sub_gameplay_events, 101, 'cleanup is bounded to 5,000 rows and leaves a visible backlog');
+  assert.ok(storageAdapter.previewStorageMaintenance().items.find(item => item.table === 'sub_gameplay_events')?.plannedDeleteRows >= 100);
+  assert.equal(after.tableCounts.recall_tasks, 1, 'pending recall tasks are protected');
+  assert.equal(after.tableCounts.self_recall_tasks, 1, 'pending self-recall tasks are protected');
   assert.equal(after.tableCounts.activity, 1, 'durable business state must never be pruned');
   const verifyDb = new DatabaseSync(dbPath);
   const legacyRow = verifyDb.prepare("SELECT answer,reason FROM join_logs WHERE user_id='legacy-user'").get();
@@ -106,8 +123,11 @@ try {
   const overview = storageLifecycleService.getOverview(paths);
   assert.ok(overview.assets.data.totalBytes > 0);
   assert.ok(overview.disk.data.available);
+  const incompleteBackup = path.join(backupDir, 'webui-20261129-010203-incomplete');
+  fs.mkdirSync(incompleteBackup);
+  fs.writeFileSync(path.join(incompleteBackup, 'partial.bin'), 'partial');
   const rotationPreview = storageLifecycleService.preview(paths);
-  assert.equal(rotationPreview.backups.candidateCount, 2, 'overflow managed backup and old orphan snapshot should be selected');
+  assert.equal(rotationPreview.backups.candidateCount, 3, 'overflow managed backup, old orphan snapshot and old incomplete snapshot should be selected');
 
   const snapshotResult = await createSnapshot({ backupDir, configPath, dynamicCommandsConfigPath: commandsPath } as any);
   assert.ok(snapshotResult.some(item => item.label === 'groupguard.db'));
@@ -119,9 +139,11 @@ try {
 
   const maintenance = await storageLifecycleService.runNow(paths);
   assert.equal(maintenance.status, 'completed');
-  assert.ok(Number((maintenance.backups as any).removedCount) >= 3);
+  assert.ok(Number((maintenance.backups as any).removedCount) >= 4);
   assert.equal(storageAdapter.getStorageMaintenanceHistory().length, 1);
   assert.equal(storageLifecycleService.preview(paths).backups.candidateCount, 0);
+  assert.ok(fs.existsSync(path.join(backupDir, 'rotation')), 'unknown backup directories must be preserved');
+  assert.ok(fs.existsSync(snapshotPath), 'unmanaged database snapshots must be preserved');
   const backupScriptPath = path.resolve('scripts/ops/Backup-SnowLuma.ps1');
   const backupScript = fs.readFileSync(backupScriptPath, 'utf8');
   assert.ok(backupScript.includes('VACUUM INTO'), 'host backup must snapshot SQLite rather than copy the live DB/WAL/SHM trio');
@@ -162,6 +184,8 @@ try {
     assert.ok(tarList.stdout.split('\n').includes('data/state.json'));
     assert.ok(!tarList.stdout.includes('groupguard.db-wal') && !tarList.stdout.includes('groupguard.db-shm'));
   }
+  const capacityProbe = assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0);
+  if (capacityProbe.checked) assert.throws(() => assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0), /storage_insufficient_capacity/);
   const summary = summarizeDirectory(dataDir);
   assert.ok(summary.fileCount >= 1);
   assert.ok(!summary.truncated);
