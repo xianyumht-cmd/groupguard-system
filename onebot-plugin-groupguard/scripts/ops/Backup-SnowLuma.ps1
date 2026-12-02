@@ -56,6 +56,7 @@ command -v realpath >/dev/null
 command -v df >/dev/null
 command -v stat >/dev/null
 command -v du >/dev/null
+command -v find >/dev/null
 app_real="$(realpath "$app")"
 container_running="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)"
 [ "$container_running" = "true" ] || { echo "GroupGuard container is not running; consistent online snapshot unavailable" >&2; exit 21; }
@@ -101,6 +102,7 @@ case "$data_host_real" in "$app_real"/*) ;; *) echo "data directory resolves out
 case "$backup_host_real" in "$app_real"/*) ;; *) echo "backup directory resolves outside RemoteAppDir" >&2; exit 27 ;; esac
 case "$config_host_real" in "$app_real"/*) ;; *) echo "config file resolves outside RemoteAppDir" >&2; exit 28 ;; esac
 if [ -f "$dynamic_host" ]; then
+  test ! -L "$dynamic_host"
   dynamic_host_real="$(realpath "$dynamic_host")"
   case "$dynamic_host_real" in "$app_real"/*) ;; *) echo "dynamic config resolves outside RemoteAppDir" >&2; exit 29 ;; esac
 fi
@@ -112,6 +114,10 @@ for destination in $mount_destinations; do
     /app/*) echo "nested Docker mount at $destination; refusing an incomplete host archive" >&2; exit 27 ;;
   esac
 done
+if find "$data_host" "$app/dist" "$app/config" -type l -print -quit 2>/dev/null | grep -q .; then
+  echo "symlink inside backup input; refusing an incomplete host archive" >&2
+  exit 33
+fi
 db_bytes="$(stat -c %s "$data_host/groupguard.db")"
 source_kb="$(du -sk "$app/config" "$app/dist" "$data_host" "$config_host" "$dynamic_host" 2>/dev/null | awk '{sum += $1} END {print sum + 0}')"
 db_kb=$(( (db_bytes + 1023) / 1024 ))
