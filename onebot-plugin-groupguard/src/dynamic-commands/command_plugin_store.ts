@@ -9,10 +9,11 @@ import type { CommandPluginMetadata, CommandPluginRuntimeState, DynamicCommandDe
 const registeredCommandPlugins = new Map<string, CommandPlugin>();
 const pluginRuntimeStates = new Map<string, CommandPluginRuntimeState>();
 function getPluginRuntimeStorePath(): string {
+  const dataDir = contextStateService.getDataDir();
   const configDir = contextStateService.getConfigDir();
-  return configDir
-    ? path.resolve(configDir, 'command-plugin-state.json')
-    : path.resolve(process.cwd(), 'data', 'command-plugin-state.json');
+  return dataDir
+    ? path.resolve(dataDir, 'command-plugin-state.json')
+    : path.resolve(configDir || process.cwd(), 'data', 'command-plugin-state.json');
 }
 let pluginRuntimeStoreInitialized = false;
 let commandPluginStoreVersion = 0;

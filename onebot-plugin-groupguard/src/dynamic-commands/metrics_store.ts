@@ -1,11 +1,11 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { loggingStateService } from '../core/state-services/logging_state_service';
+import { contextStateService } from '../core/state-services/context_state_service';
 import type { DynamicCommandMetricSnapshot } from './types';
 
-const METRICS_STORE_PATH = path.resolve(process.cwd(), 'data', 'dynamic-command-metrics.json');
-const METRICS_STORE_BACKUP_PATH = `${METRICS_STORE_PATH}.bak`;
-const METRICS_STORE_TEMP_PATH = `${METRICS_STORE_PATH}.tmp`;
+const MAX_METRIC_ENTRIES = 500;
+function storePath(): string { return path.resolve(contextStateService.getDataDir() || path.join(process.cwd(), 'data'), 'dynamic-command-metrics.json'); }
 
 let initialized = false;
 let initializePromise: Promise<void> | null = null;
@@ -15,6 +15,8 @@ const persistedMetrics = new Map<string, DynamicCommandMetricSnapshot>();
 
 async function readSnapshotFile(filePath: string): Promise<Record<string, DynamicCommandMetricSnapshot> | null> {
   try {
+    const stat = await fs.stat(filePath);
+    if (stat.size > 2 * 1024 * 1024) throw new Error('metrics_store_too_large');
     const raw = await fs.readFile(filePath, 'utf8');
     return JSON.parse(raw) as Record<string, DynamicCommandMetricSnapshot>;
   } catch (error: any) {
@@ -26,13 +28,16 @@ async function readSnapshotFile(filePath: string): Promise<Record<string, Dynami
 }
 
 async function loadLastValidSnapshot(): Promise<void> {
-  const primary = await readSnapshotFile(METRICS_STORE_PATH);
-  const backup = await readSnapshotFile(METRICS_STORE_BACKUP_PATH);
+  const primaryPath = storePath();
+  const backupPath = `${primaryPath}.bak`;
+  const primary = await readSnapshotFile(primaryPath);
+  const backup = await readSnapshotFile(backupPath);
   const source = primary || backup || {};
   for (const [commandId, metric] of Object.entries(source)) {
     if (!metric || typeof metric !== 'object') continue;
     persistedMetrics.set(commandId, metric);
   }
+  trimMetrics();
 }
 
 async function ensureInitialized(): Promise<void> {
@@ -54,16 +59,18 @@ async function flushNow(): Promise<void> {
   await ensureInitialized();
   const payload = Object.fromEntries(persistedMetrics.entries());
   try {
-    await fs.mkdir(path.dirname(METRICS_STORE_PATH), { recursive: true });
+    const targetPath = storePath();
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
     try {
-      await fs.copyFile(METRICS_STORE_PATH, METRICS_STORE_BACKUP_PATH);
+      await fs.copyFile(targetPath, `${targetPath}.bak`);
     } catch (error: any) {
       if (error?.code !== 'ENOENT') {
         loggingStateService.warn(`[DynamicCommandMetricsStore] backup failed: ${error}`);
       }
     }
-    await fs.writeFile(METRICS_STORE_TEMP_PATH, JSON.stringify(payload, null, 2), 'utf8');
-    await fs.rename(METRICS_STORE_TEMP_PATH, METRICS_STORE_PATH);
+    const tempPath = `${targetPath}.tmp`;
+    await fs.writeFile(tempPath, JSON.stringify(payload, null, 2), 'utf8');
+    await fs.rename(tempPath, targetPath);
   } catch (error) {
     loggingStateService.warn(`[DynamicCommandMetricsStore] flush failed: ${error}`);
   }
@@ -77,6 +84,14 @@ function scheduleFlush(): void {
   }, 500);
 }
 
+function trimMetrics(): void {
+  while (persistedMetrics.size > MAX_METRIC_ENTRIES) {
+    const oldest = persistedMetrics.keys().next().value as string | undefined;
+    if (!oldest) break;
+    persistedMetrics.delete(oldest);
+  }
+}
+
 export async function initializeMetricsStore(): Promise<void> {
   await ensureInitialized();
 }
@@ -84,7 +99,9 @@ export async function initializeMetricsStore(): Promise<void> {
 export async function saveMetrics(commandId: string, metrics: DynamicCommandMetricSnapshot): Promise<void> {
   try {
     await ensureInitialized();
+    persistedMetrics.delete(commandId);
     persistedMetrics.set(commandId, metrics);
+    trimMetrics();
     scheduleFlush();
   } catch (error) {
     loggingStateService.warn(`[DynamicCommandMetricsStore] save failed: ${error}`);

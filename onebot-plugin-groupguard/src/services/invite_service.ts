@@ -76,8 +76,8 @@ async function flushDirty(): Promise<void> {
   }
 }
 
-export function initInviteService(configDir: string): void {
-  inviteDataDir = path.join(configDir, 'data', 'invite_stats');
+export function initInviteService(dataDir: string): void {
+  inviteDataDir = path.join(path.resolve(dataDir), 'invite_stats');
   if (!flushTimer) {
     flushTimer = setInterval(() => {
       void flushDirty();

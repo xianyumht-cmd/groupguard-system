@@ -2,6 +2,7 @@ import fs from 'fs';
 import { promises as fsp } from 'fs';
 import path from 'path';
 import { loggingStateService } from '../core/state-services/logging_state_service';
+import { contextStateService } from '../core/state-services/context_state_service';
 import { getCommandPluginRecord, listAllCommandPlugins } from './command_plugin_registry';
 import type { DynamicCommandErrorType } from './types';
 
@@ -55,7 +56,7 @@ export interface ErrorMetricSnapshot {
   plugins: Array<{ pluginId: string; count: number; }>;
 }
 
-const OBSERVABILITY_STORE_PATH = path.resolve(process.cwd(), 'data', 'runtime-observability.json');
+function storePath(): string { return path.resolve(contextStateService.getDataDir() || path.join(process.cwd(), 'data'), 'runtime-observability.json'); }
 const MAX_PLUGIN_METRICS = 200;
 const MAX_COMMAND_METRICS = 500;
 const MAX_USAGE_PER_OWNER = 200;
@@ -82,8 +83,10 @@ function ensureStoreLoaded(): void {
   if (storeLoaded) return;
   storeLoaded = true;
   try {
-    if (!fs.existsSync(OBSERVABILITY_STORE_PATH)) return;
-    const raw = fs.readFileSync(OBSERVABILITY_STORE_PATH, 'utf8');
+    const filePath = storePath();
+    if (!fs.existsSync(filePath)) return;
+    if (fs.statSync(filePath).size > 2 * 1024 * 1024) throw new Error('runtime_observability_store_too_large');
+    const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<RuntimeObservabilityPersistedState>;
     for (const [pluginId, metric] of Object.entries(parsed.pluginMetrics || {})) {
       pluginMetrics.set(pluginId, {
@@ -114,7 +117,8 @@ function schedulePersist(): void {
     persistTimer = null;
     void (async () => {
       try {
-        await fsp.mkdir(path.dirname(OBSERVABILITY_STORE_PATH), { recursive: true });
+        const targetPath = storePath();
+        await fsp.mkdir(path.dirname(targetPath), { recursive: true });
         const payload: RuntimeObservabilityPersistedState = {
           version: 1,
           pluginMetrics: Object.fromEntries(pluginMetrics.entries()),
@@ -123,9 +127,9 @@ function schedulePersist(): void {
           userUsage: {},
           groupUsage: {}
         };
-        const tempPath = OBSERVABILITY_STORE_PATH + '.tmp';
+        const tempPath = targetPath + '.tmp';
         await fsp.writeFile(tempPath, JSON.stringify(payload, null, 2), 'utf8');
-        await fsp.rename(tempPath, OBSERVABILITY_STORE_PATH);
+        await fsp.rename(tempPath, targetPath);
       } catch (error) {
         loggingStateService.warn(`[RuntimeObservability] failed to persist metrics store: ${error}`);
       }

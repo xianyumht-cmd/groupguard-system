@@ -41,6 +41,8 @@ PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA busy_timeout=5000;
 PRAGMA foreign_keys=ON;
+PRAGMA journal_size_limit=16777216;
+PRAGMA wal_autocheckpoint=1000;
 CREATE TABLE IF NOT EXISTS storage_meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS ux_query_requests (trace_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, record_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_ux_query_requests_started ON ux_query_requests(started_at);
@@ -902,7 +904,7 @@ export class StorageAdapter {
       const chunk = list.slice(i, i + 500);
       tx(() => {
         for (const r of chunk) {
-          stmt.run(groupId, String(r.userId || ''), String(r.answer || ''), r.passphraseMatched ? 1 : 0, String(r.action || 'reject'), String(r.reason || ''), toNumber(r.timestamp, Date.now()));
+          stmt.run(groupId, String(r.userId || ''), '', r.passphraseMatched ? 1 : 0, String(r.action || 'reject'), String(r.reason || '').slice(0, 240), toNumber(r.timestamp, Date.now()));
         }
       });
     }
@@ -1208,14 +1210,14 @@ export class StorageAdapter {
     db.prepare(`INSERT INTO sub_gameplay_events(group_id, module, action, actor_id, target_id, amount, status, detail, payload_json, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       String(entry.groupId || entry.group_id || ''),
-      String(entry.module || ''),
-      String(entry.action || ''),
-      String(entry.actorId || entry.actor_id || ''),
-      String(entry.targetId || entry.target_id || ''),
+      String(entry.module || '').slice(0, 80),
+      String(entry.action || '').slice(0, 80),
+      String(entry.actorId || entry.actor_id || '').slice(0, 40),
+      String(entry.targetId || entry.target_id || '').slice(0, 40),
       toNumber(entry.amount, 0),
-      String(entry.status || ''),
-      String(entry.detail || ''),
-      JSON.stringify(entry.payload || {}),
+      String(entry.status || '').slice(0, 64),
+      String(entry.detail || '').slice(0, 1000),
+      (() => { const payload = JSON.stringify(entry.payload || {}); return payload.length <= 16384 ? payload : JSON.stringify({ truncated: true, originalChars: payload.length }); })(),
       toNumber(entry.createdAt || entry.created_at, Date.now())
     );
   }
@@ -1274,10 +1276,10 @@ export class StorageAdapter {
     db.prepare('INSERT INTO join_logs(group_id, user_id, answer, passphrase_matched, action, reason, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
       String(entry.groupId || ''),
       String(entry.userId || ''),
-      String(entry.answer || ''),
+      '',
       entry.passphraseMatched ? 1 : 0,
       String(entry.action || 'reject'),
-      String(entry.reason || ''),
+      String(entry.reason || '').slice(0, 240),
       toNumber(entry.timestamp, Date.now())
     );
   }
@@ -2175,15 +2177,195 @@ export class StorageAdapter {
       WHERE status IN ('success', 'failed') AND updated_at < ?`).run(cutoff);
   }
 
-  getStorageStatus(): { migrated: boolean; dbPath: string; tableCounts: Record<string, number>; } {
+  private countStorageTable(table: string): number {
+    const safe = String(table || '');
+    if (!/^[a-z_][a-z0-9_]*$/i.test(safe)) return 0;
+    const row = this.assertReady().prepare(`SELECT COUNT(1) AS c FROM "${safe}"`).get();
+    return toNumber(row?.c, 0);
+  }
+
+  private previewTimedRetention(table: string, timeColumn: string, maxAgeDays: number, maxRows: number) {
     const db = this.assertReady();
-    const tables = ['group_config', 'group_qa', 'activity', 'signin', 'invites', 'warnings', 'join_logs', 'audit_event_links', 'audit_events', 'action_queue_events', 'bot_send_events', 'self_recall_tasks', 'recall_tasks'];
+    const cutoff = Date.now() - maxAgeDays * 86400000;
+    const total = this.countStorageTable(table);
+    const expired = toNumber(db.prepare(`SELECT COUNT(1) AS c FROM "${table}" WHERE "${timeColumn}" < ?`).get(cutoff)?.c, 0);
+    const retained = Math.max(0, total - expired);
+    const overflow = Math.max(0, retained - maxRows);
+    return { table, totalRows: total, expiredRows: expired, overflowRows: overflow, plannedDeleteRows: expired + overflow, maxAgeDays, maxRows };
+  }
+
+  previewStorageMaintenance() {
+    const db = this.assertReady();
+    const rows = [
+      this.previewTimedRetention('join_logs', 'timestamp', 30, 10000),
+      this.previewTimedRetention('sub_gameplay_events', 'created_at', 90, 50000),
+      this.previewTimedRetention('audit_events', 'created_at', Math.max(1, this.auditRetentionPolicy.maxAgeDays || 30), Math.max(100, this.auditRetentionPolicy.maxRows || 20000)),
+      this.previewTimedRetention('bot_send_events', 'created_at', Math.max(1, this.auditRetentionPolicy.maxAgeDays || 30), Math.max(100, this.auditRetentionPolicy.maxRows || 20000)),
+      this.previewTimedRetention('action_queue_events', 'created_at', Math.max(1, this.actionQueueEventRetentionPolicy.maxAgeDays || 7), Math.max(100, this.actionQueueEventRetentionPolicy.maxRows || 50000)),
+      this.previewTimedRetention('ux_query_requests', 'started_at', 30, 50000),
+      this.previewTimedRetention('ux_query_feedback', 'created_at', 90, 10000),
+    ];
+    const rollupTotal = this.countStorageTable('ux_query_rollups');
+    const oldRollups = toNumber(db.prepare(`SELECT COUNT(1) AS c FROM ux_query_rollups
+      WHERE (resolution='hour' AND bucket_ms < ?) OR (resolution='day' AND bucket_ms < ?)`)
+      .get(Date.now() - 90 * 86400000, Date.now() - 365 * 86400000)?.c, 0);
+    rows.push({
+      table: 'ux_query_rollups', totalRows: rollupTotal, expiredRows: oldRollups,
+      overflowRows: Math.max(0, rollupTotal - oldRollups - 200000),
+      plannedDeleteRows: oldRollups + Math.max(0, rollupTotal - oldRollups - 200000),
+      maxAgeDays: 365, maxRows: 200000
+    });
+    const terminal = (table: string) => toNumber(db.prepare(`SELECT COUNT(1) AS c FROM "${table}" WHERE status IN ('success','failed') AND updated_at < ?`)
+      .get(Date.now() - 3 * 86400000)?.c, 0);
+    const joinAnswerRows = toNumber(db.prepare(`SELECT COUNT(1) AS c FROM join_logs WHERE answer <> '' OR reason LIKE '%期望:%' OR reason LIKE '%实际:%'`).get()?.c, 0);
+    return {
+      generatedAt: Date.now(),
+      items: rows,
+      terminalTasks: { self_recall_tasks: terminal('self_recall_tasks'), recall_tasks: terminal('recall_tasks'), retentionDays: 3 },
+      privacyRedactionRows: joinAnswerRows,
+      protectedTables: ['group_config','group_qa','activity','signin','invites','warnings','scammer_records','contact_risk_records','sub_players','sub_contracts','sub_racing_players','sub_resources'],
+      totalPlannedDeleteRows: rows.reduce((sum, row) => sum + row.plannedDeleteRows, 0)
+        + terminal('self_recall_tasks') + terminal('recall_tasks'),
+    };
+  }
+
+  private pruneTimedTable(table: 'join_logs' | 'sub_gameplay_events', timeColumn: 'timestamp' | 'created_at', maxAgeDays: number, maxRows: number): number {
+    const db = this.assertReady();
+    const cutoff = Date.now() - maxAgeDays * 86400000;
+    return this.runInTransaction(() => {
+      let deleted = 0;
+      const deleteExpired = db.prepare(`DELETE FROM "${table}" WHERE id IN (
+        SELECT id FROM "${table}" WHERE "${timeColumn}" < ? ORDER BY "${timeColumn}" ASC, id ASC LIMIT 500
+      )`);
+      for (let i = 0; i < 10; i += 1) {
+        const count = toNumber(deleteExpired.run(cutoff)?.changes, 0);
+        deleted += count;
+        if (count < 500) break;
+      }
+      let overflow = Math.max(0, this.countStorageTable(table) - maxRows);
+      const deleteOldest = db.prepare(`DELETE FROM "${table}" WHERE id IN (
+        SELECT id FROM "${table}" ORDER BY "${timeColumn}" ASC, id ASC LIMIT 500
+      )`);
+      for (let i = 0; i < 10 && overflow > 0; i += 1) {
+        const count = toNumber(deleteOldest.run()?.changes, 0);
+        deleted += count;
+        overflow -= count;
+        if (count < 500) break;
+      }
+      return deleted;
+    });
+  }
+
+  runStorageMaintenance() {
+    const before = Object.fromEntries([
+      'join_logs','sub_gameplay_events','audit_events','audit_event_links','bot_send_events',
+      'action_queue_events','ux_query_requests','ux_query_rollups','ux_query_feedback',
+      'self_recall_tasks','recall_tasks'
+    ].map(table => [table, this.countStorageTable(table)]));
+    const joinDeleted = this.pruneTimedTable('join_logs', 'timestamp', 30, 10000);
+    const gameplayDeleted = this.pruneTimedTable('sub_gameplay_events', 'created_at', 90, 50000);
+    const auditDeleted = this.pruneAuditEvents();
+    const queueDeleted = this.pruneActionQueueEvents();
+    const uxDb = this.assertReady();
+    uxDb.prepare('DELETE FROM ux_query_requests WHERE started_at < ?').run(Date.now() - 30 * 86400000);
+    uxDb.prepare('DELETE FROM ux_query_requests WHERE trace_id IN (SELECT trace_id FROM ux_query_requests ORDER BY started_at DESC, trace_id DESC LIMIT -1 OFFSET 50000)').run();
+    this.lastUxPruneAt = 0;
+    this.pruneUxRollupsAndFeedback();
+    this.cleanupSelfRecallTasks(3 * 86400000);
+    this.cleanupRecallTasks(3 * 86400000);
+    const after = Object.fromEntries(Object.keys(before).map(table => [table, this.countStorageTable(table)]));
+    const deletedByTable = Object.fromEntries(Object.keys(before).map(table => [table, Math.max(0, Number(before[table]) - Number(after[table]))]));
+    return {
+      completedAt: Date.now(),
+      deletedByTable: { ...deletedByTable, join_logs: joinDeleted, sub_gameplay_events: gameplayDeleted },
+      totalDeletedRows: Object.values(deletedByTable).reduce((sum, value) => sum + Number(value), 0),
+      auditPruneReported: auditDeleted,
+      actionQueuePruneReported: queueDeleted,
+      joinLogPrivacyRedacted: this.redactLegacyJoinLogAnswers(),
+    };
+  }
+
+  redactLegacyJoinLogAnswers(): number {
+    const db = this.assertReady();
+    const result = db.prepare(`UPDATE join_logs SET answer = '',
+      reason = CASE WHEN reason LIKE '%期望:%' OR reason LIKE '%实际:%' THEN '暗号验证失败' ELSE reason END
+      WHERE answer <> '' OR reason LIKE '%期望:%' OR reason LIKE '%实际:%'`).run();
+    return toNumber(result?.changes, 0);
+  }
+
+  getStorageMaintenanceEnabled(): boolean {
+    const row = this.assertReady().prepare('SELECT v FROM storage_meta WHERE k=?').get('storage_maintenance_enabled') as { v?: string } | undefined;
+    return String(row?.v || '0') === '1';
+  }
+
+  setStorageMaintenanceEnabled(enabled: boolean): void {
+    this.assertReady().prepare('INSERT OR REPLACE INTO storage_meta(k,v) VALUES (?,?)')
+      .run('storage_maintenance_enabled', enabled ? '1' : '0');
+  }
+
+  getStorageMaintenanceHistory(): Array<Record<string, unknown>> {
+    const row = this.assertReady().prepare('SELECT v FROM storage_meta WHERE k=?').get('storage_maintenance_history') as { v?: string } | undefined;
+    try {
+      const parsed = JSON.parse(String(row?.v || '[]'));
+      return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+    } catch { return []; }
+  }
+
+  appendStorageMaintenanceHistory(entry: Record<string, unknown>): void {
+    const history = this.getStorageMaintenanceHistory();
+    history.unshift(entry);
+    this.assertReady().prepare('INSERT OR REPLACE INTO storage_meta(k,v) VALUES (?,?)')
+      .run('storage_maintenance_history', JSON.stringify(history.slice(0, 20)));
+  }
+
+  checkpointWal(mode: 'PASSIVE' | 'FULL' | 'RESTART' | 'TRUNCATE' = 'PASSIVE') {
+    const allowed = new Set(['PASSIVE','FULL','RESTART','TRUNCATE']);
+    if (!allowed.has(mode)) throw new Error('invalid_wal_checkpoint_mode');
+    const row = this.assertReady().prepare(`PRAGMA wal_checkpoint(${mode})`).get() as Record<string, unknown> | undefined;
+    return {
+      mode,
+      busy: toNumber(row?.busy, 0),
+      logFrames: toNumber(row?.log, 0),
+      checkpointedFrames: toNumber(row?.checkpointed, 0),
+    };
+  }
+
+  getStorageStatus(): {
+    migrated: boolean; dbPath: string; dataDir: string;
+    tableCounts: Record<string, number>;
+    database: { dbBytes: number; walBytes: number; shmBytes: number; pageCount: number; pageSize: number; freePages: number; reclaimableBytes: number; journalMode: string; journalSizeLimit: number; };
+  } {
+    const db = this.assertReady();
+    const tables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all() as Array<{ name: string }>;
     const tableCounts: Record<string, number> = {};
-    for (const t of tables) {
-      const row = db.prepare(`SELECT COUNT(1) AS c FROM ${t}`).get();
-      tableCounts[t] = toNumber(row?.c, 0);
+    for (const row of tables) {
+      const name = String(row.name || '');
+      if (!/^[a-z_][a-z0-9_]*$/i.test(name)) continue;
+      tableCounts[name] = this.countStorageTable(name);
     }
-    return { migrated: this.isMigrated(), dbPath: this.dbPath, tableCounts };
+    const pragma = (name: string, fallback: unknown = 0) => {
+      try { return db.prepare(`PRAGMA ${name}`).get() || {}; } catch { return fallback; }
+    };
+    const pageCount = toNumber((pragma('page_count') as any).page_count, 0);
+    const pageSize = toNumber((pragma('page_size') as any).page_size, 0);
+    const freePages = toNumber((pragma('freelist_count') as any).freelist_count, 0);
+    const journalMode = String((pragma('journal_mode') as any).journal_mode || '');
+    const journalSizeLimit = toNumber((pragma('journal_size_limit') as any).journal_size_limit, 0);
+    const fileSize = (file: string) => { try { return fs.statSync(file).size; } catch { return 0; } };
+    return {
+      migrated: this.isMigrated(),
+      dbPath: this.dbPath,
+      dataDir: this.dataDir,
+      tableCounts,
+      database: {
+        dbBytes: fileSize(this.dbPath),
+        walBytes: fileSize(`${this.dbPath}-wal`),
+        shmBytes: fileSize(`${this.dbPath}-shm`),
+        pageCount, pageSize, freePages,
+        reclaimableBytes: freePages * pageSize,
+        journalMode, journalSizeLimit,
+      },
+    };
   }
 }
 

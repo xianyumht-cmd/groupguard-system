@@ -85,7 +85,7 @@ export class GroupJoinVerifier {
       } else {
         // 暗号错误，拒绝
         await this.reject(ctx, flag, '暗号错误，请重新申请');
-        this.log(groupId, userId, answer, false, 'reject', `暗号错误 (期望: ${passphrase}, 实际: ${answer})`);
+        this.log(groupId, userId, '', false, 'reject', '暗号验证失败');
         return true;
       }
     }
