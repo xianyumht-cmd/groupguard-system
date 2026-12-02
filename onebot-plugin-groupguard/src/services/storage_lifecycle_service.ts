@@ -11,8 +11,10 @@ const DAY_MS = 86400000;
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const WEBUI_BACKUP_MAX_AGE_DAYS = 30;
 const WEBUI_BACKUP_MAX_COUNT = 10;
+const WEBUI_BACKUP_MAX_BYTES = 512 * 1024 * 1024;
 const MANUAL_BACKUP_MAX_AGE_DAYS = 180;
 const MANUAL_BACKUP_MAX_COUNT = 10;
+const MANUAL_BACKUP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 export interface StorageLifecyclePaths {
   workDir: string;
@@ -113,11 +115,16 @@ function backupCandidates(backupDir: string) {
     const group = managed.filter(item => item.kind === kind).sort((a, b) => b.mtimeMs - a.mtimeMs);
     const maxCount = kind === 'webui' ? WEBUI_BACKUP_MAX_COUNT : MANUAL_BACKUP_MAX_COUNT;
     const maxAge = kind === 'webui' ? WEBUI_BACKUP_MAX_AGE_DAYS : MANUAL_BACKUP_MAX_AGE_DAYS;
+    const maxBytes = kind === 'webui' ? WEBUI_BACKUP_MAX_BYTES : MANUAL_BACKUP_MAX_BYTES;
+    let retainedBytes = 0;
     group.forEach((item, index) => {
       const keepNewest = index === 0;
       const expired = item.ageDays > maxAge;
       const overflow = index >= maxCount;
-      result.push({ ...item, candidate: !keepNewest && (expired || overflow), reason: expired ? 'age' : overflow ? 'count' : '' });
+      const overBudget = !keepNewest && retainedBytes + item.sizeBytes > maxBytes;
+      const candidate = !keepNewest && (expired || overflow || overBudget);
+      if (!candidate) retainedBytes += item.sizeBytes;
+      result.push({ ...item, candidate, reason: expired ? 'age' : overflow ? 'count' : overBudget ? 'bytes' : '' });
     });
   }
   return result.sort((a: any, b: any) => Number(b.mtimeMs) - Number(a.mtimeMs));
@@ -138,6 +145,15 @@ export async function createConsistentSqliteSnapshot(sourcePath: string, destina
   const destination = path.resolve(destinationPath);
   if (!fs.existsSync(source)) throw new Error('storage_database_missing');
   if (source === destination || fs.existsSync(destination)) throw new Error('storage_snapshot_target_exists');
+  const sourceBytes = fs.statSync(source).size;
+  try {
+    const space = fs.statfsSync(path.dirname(destination));
+    const availableBytes = Number(space.bavail) * Number(space.bsize);
+    const requiredBytes = Math.max(64 * 1024 * 1024, Math.ceil(sourceBytes * 1.2));
+    if (availableBytes < requiredBytes) throw new Error('storage_backup_insufficient_space');
+  } catch (error) {
+    if (String((error as Error)?.message || error).includes('storage_backup_insufficient_space')) throw error;
+  }
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const script = String.raw`const fs=require('node:fs');const path=require('node:path');const {DatabaseSync}=require('node:sqlite');
 const source=path.resolve(process.argv[1]||'');const target=path.resolve(process.argv[2]||'');
@@ -209,7 +225,7 @@ export class StorageLifecycleService {
         ux_query_rollups: { hourDays: 90, dayDays: 365, maxRows: 200000, classification: 'observability_aggregate' },
         ux_query_feedback: { maxAgeDays: 90, maxRows: 10000, classification: 'admin_feedback' },
         terminalTasks: { maxAgeDays: 3, statuses: ['success','failed'], classification: 'completed_task_history' },
-        backups: { webuiDays: WEBUI_BACKUP_MAX_AGE_DAYS, webuiCount: WEBUI_BACKUP_MAX_COUNT, manualDays: MANUAL_BACKUP_MAX_AGE_DAYS, manualCount: MANUAL_BACKUP_MAX_COUNT },
+        backups: { webuiDays: WEBUI_BACKUP_MAX_AGE_DAYS, webuiCount: WEBUI_BACKUP_MAX_COUNT, webuiMaxBytes: WEBUI_BACKUP_MAX_BYTES, manualDays: MANUAL_BACKUP_MAX_AGE_DAYS, manualCount: MANUAL_BACKUP_MAX_COUNT, manualMaxBytes: MANUAL_BACKUP_MAX_BYTES },
         protectedBusinessData: ['group_config','group_qa','activity','signin','invites','warnings','scammer_records','contact_risk_records','sub_players','sub_contracts','sub_racing_players','sub_resources'],
       },
       history: storageAdapter.getStorageMaintenanceHistory(),

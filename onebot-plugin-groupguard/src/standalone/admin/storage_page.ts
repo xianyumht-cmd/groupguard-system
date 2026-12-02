@@ -91,13 +91,13 @@ export function renderStoragePage(): string {
     $('storageAuto').textContent=data.automaticMaintenanceEnabled?'关闭自动维护':'启用自动维护';
     $('storageAuto').dataset.enabled=data.automaticMaintenanceEnabled?'1':'0';
     $('storageHistory').innerHTML=(data.history||[]).map(function(item){return '<div class="storage-history-item"><b>'+esc(item.status||'unknown')+'</b> · '+esc(new Date(Number(item.completedAt||0)).toLocaleString())+'<br>清理 '+Number(item.database?.totalDeletedRows||0).toLocaleString()+' 条记录 · 备份淘汰 '+Number(item.backups?.removedCount||0)+' 个</div>'}).join('')||'暂无维护记录';
-    var diskWarn=dataDisk.available&&dataDisk.usedPercent>=90;
+    var diskWarn=dataDisk.available&&(dataDisk.usedPercent>=90||dataDisk.availableBytes<512*1024*1024);
     $('storageNotice').innerHTML='扫描时间：'+esc(new Date(data.generatedAt).toLocaleString())+' · 自动维护：'+(data.automaticMaintenanceEnabled?'<span class="storage-ok">已启用</span>':'<span class="storage-warn">未启用</span>')+(diskWarn?' · <span class="storage-error">磁盘使用率已达到 90%，请优先检查可用空间</span>':'');
   }
   function renderPreview(data){
     preview=data;
     var db=data.database||{},items=db.items||[];
-    $('storagePreviewSummary').textContent='预计删除 '+Number(db.totalPlannedDeleteRows||0).toLocaleString()+' 条历史记录；历史入群回答脱敏 '+Number(db.privacyRedactionRows||0).toLocaleString()+' 条。所有删除仅在点击执行后发生。';
+    $('storagePreviewSummary').textContent='预计删除 '+Number(db.totalPlannedDeleteRows||0).toLocaleString()+' 条历史记录；历史入群回答脱敏 '+Number(db.privacyRedactionRows||0).toLocaleString()+' 条；已完成任务 '+Number((db.terminalTasks?.self_recall_tasks||0)+(db.terminalTasks?.recall_tasks||0)).toLocaleString()+' 条。所有删除仅在点击执行后发生。';
     $('storagePreviewRows').innerHTML=items.map(function(item){return '<tr><td>'+esc(item.table)+'</td><td>'+Number(item.totalRows||0).toLocaleString()+'</td><td>'+Number(item.plannedDeleteRows||0).toLocaleString()+'</td><td>'+Number(item.maxAgeDays||0)+' 天 / '+Number(item.maxRows||0).toLocaleString()+' 条</td></tr>'}).join('')||'<tr><td colspan="4">没有需要清理的历史记录</td></tr>';
     var backups=data.backups||{};
     $('storageBackupPreview').textContent='备份轮换：发现 '+Number(backups.candidateCount||0)+' 个可淘汰快照，预计释放 '+bytes(backups.candidateBytes||0)+'。未知命名、损坏隔离副本及其他目录不会自动删除。';
