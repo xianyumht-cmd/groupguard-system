@@ -190,7 +190,7 @@ try {
     assert.ok(tarList.stdout.split('\n').includes('data/state.json'));
     assert.ok(!tarList.stdout.includes('groupguard.db-wal') && !tarList.stdout.includes('groupguard.db-shm'));
   }
-  const capacityProbe = assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0);
+  const capacityProbe = assertStorageCapacity(dataDir, 0, 0);
   if (capacityProbe.checked) assert.throws(() => assertStorageCapacity(dataDir, Number.MAX_SAFE_INTEGER, 0), /storage_insufficient_capacity/);
   const summary = summarizeDirectory(dataDir);
   assert.ok(summary.fileCount >= 1);
