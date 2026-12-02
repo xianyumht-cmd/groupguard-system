@@ -21,7 +21,7 @@ if (
 $stamp = "$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 $archiveName = "backups/manual-$stamp.tgz"
 $temporaryName = "backups/.manual-$stamp.tgz.tmp"
-$target = "\${User}@\${HostName}"
+$target = "${User}@${HostName}"
 $nodeScript = @'
 const fs=require('node:fs');
 const path=require('node:path');
@@ -67,14 +67,20 @@ backup_dir="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_BACKUP_DIR=
 [ -n "$backup_dir" ] || backup_dir="/app/backups"
 case "$data_dir" in /app/*) ;; *) echo "GROUPGUARD_DATA_DIR must be under /app for this backup target" >&2; exit 23 ;; esac
 case "$backup_dir" in /app/*) ;; *) echo "GROUPGUARD_BACKUP_DIR must be under /app for this backup target" >&2; exit 24 ;; esac
-data_rel="\${data_dir#/app/}"
-backup_rel="\${backup_dir#/app/}"
+data_rel="${data_dir#/app/}"
+backup_rel="${backup_dir#/app/}"
 case "$data_rel" in ""|*..*|/*) echo "unsafe data directory" >&2; exit 25 ;; esac
 case "$backup_rel" in ""|*..*|/*) echo "unsafe backup directory" >&2; exit 26 ;; esac
 data_host="$app/$data_rel"
 backup_host="$app/$backup_rel"
 test -d "$data_host"
 mkdir -p "$backup_host"
+command -v df >/dev/null
+command -v stat >/dev/null
+db_bytes="$(stat -c %s "$data_host/groupguard.db")"
+available_kb="$(df -Pk "$backup_host" | awk 'NR==2 {print $4}')"
+required_kb=$(( (db_bytes * 12 / 10 + 65535) / 1024 + 65536 ))
+[ "$available_kb" -ge "$required_kb" ] || { echo "insufficient free space for consistent database snapshot" >&2; exit 30; }
 mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
 for destination in $mount_destinations; do
   case "$destination" in
@@ -84,7 +90,7 @@ for destination in $mount_destinations; do
       ;;
   esac
 done
-snapshot_name=".manual-\${archive_name##*/}-db.sqlite"
+snapshot_name=".manual-${archive_name##*/}-db.sqlite"
 snapshot_container="$backup_dir/$snapshot_name"
 snapshot_host="$backup_host/$snapshot_name"
 archive_host="$app/$archive_name"
@@ -125,7 +131,7 @@ sha256sum "$archive_host" | awk '{print "backup_sha256=" $1}'
 printf 'backup_package_json_present=%s\n' "$package_present"
 printf 'backup_database_snapshot=vacuum_into_integrity_check_ok\n'
 '@
-$normalizedScript = $script -replace "\r\n", "\n"
+$normalizedScript = $script.Replace([string][char]13 + [string][char]10, [string][char]10)
 $scriptBase64 = [Convert]::ToBase64String([Text.UTF8Encoding]::new($false).GetBytes($normalizedScript))
 $command = "printf '%s' '$scriptBase64' | base64 -d | sh -s -- '$RemoteAppDir' '$archiveName' '$temporaryName' '$ContainerName' '$nodeScriptBase64'"
 
