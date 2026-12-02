@@ -123,7 +123,7 @@ function backupCandidates(backupDir: string) {
   return result.sort((a: any, b: any) => Number(b.mtimeMs) - Number(a.mtimeMs));
 }
 
-async function sha256File(filePath: string): Promise<string> {
+export async function sha256File(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256');
     const stream = createReadStream(filePath);
@@ -161,7 +161,8 @@ export class StorageLifecycleService {
   private running: Promise<Record<string, unknown>> | null = null;
 
   start(paths: StorageLifecyclePaths, logger?: StorageLifecycleLogger): void {
-    this.stop();
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
     this.paths = { ...paths };
     this.logger = logger || console;
     try {

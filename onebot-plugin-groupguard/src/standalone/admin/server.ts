@@ -1,4 +1,6 @@
 import { renderUxPage, getUxOverview, saveUxFeedback } from './ux_page';
+import { renderStoragePage } from './storage_page';
+import { storageLifecycleService } from '../../services/storage_lifecycle_service';
 import http, { type Server } from 'http';
 import fs from 'fs';
 import path from 'node:path';
@@ -163,6 +165,37 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
 
       if (req.method === 'GET' && url.pathname === '/ux.html') {
         send(res, 200, applyWebUiTheme(renderUxPage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/storage.html') {
+        send(res, 200, applyWebUiTheme(renderStoragePage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/storage/overview') {
+        sendJson(res, 200, { ok: true, ...storageLifecycleService.getOverview(options) });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/storage/preview') {
+        sendJson(res, 200, { ok: true, ...storageLifecycleService.preview(options) });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/storage/maintenance') {
+        const input = JSON.parse(await readBody(req, 4096) || '{}');
+        const action = String(input.action || '');
+        if (action === 'enable' || action === 'disable') {
+          const enabled = storageLifecycleService.setAutomaticMaintenanceEnabled(action === 'enable');
+          sendJson(res, 200, { ok: true, automaticMaintenanceEnabled: enabled });
+          return;
+        }
+        if (action === 'run') {
+          if (input.confirmed !== true) {
+            sendJson(res, 400, { ok: false, error: 'storage_maintenance_confirmation_required' });
+            return;
+          }
+          sendJson(res, 200, { ok: true, ...(await storageLifecycleService.runNow(options)) });
+          return;
+        }
+        sendJson(res, 400, { ok: false, error: 'invalid_storage_maintenance_action' });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/ux/feedback') {
@@ -495,7 +528,7 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
       }
 
       if (req.method === 'POST' && url.pathname === '/api/backups/snapshot') {
-        sendJson(res, 200, { ok: true, message: '快照已创建。', copied: createSnapshot(options) });
+        sendJson(res, 200, { ok: true, message: '快照已创建。', copied: await createSnapshot(options) });
         return;
       }
 
