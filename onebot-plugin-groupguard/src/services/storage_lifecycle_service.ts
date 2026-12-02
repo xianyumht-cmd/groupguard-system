@@ -15,6 +15,7 @@ const WEBUI_BACKUP_MAX_BYTES = 512 * 1024 * 1024;
 const MANUAL_BACKUP_MAX_AGE_DAYS = 180;
 const MANUAL_BACKUP_MAX_COUNT = 10;
 const MANUAL_BACKUP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_BACKUP_DELETIONS_PER_PASS = 20;
 
 export interface StorageLifecyclePaths {
   workDir: string;
@@ -291,7 +292,7 @@ export class StorageLifecycleService {
       const startedAt = Date.now();
       const database = storageAdapter.runStorageMaintenance();
       const checkpoint = storageAdapter.checkpointWal('PASSIVE');
-      const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate);
+      const candidates = backupCandidates(paths.backupDir).filter((item: any) => item.candidate).slice(0, MAX_BACKUP_DELETIONS_PER_PASS);
       let removedBackups = 0;
       let removedBackupBytes = 0;
       for (const item of candidates as any[]) {
