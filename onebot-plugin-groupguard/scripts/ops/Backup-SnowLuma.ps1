@@ -48,13 +48,14 @@ case "$app" in
   *) echo "unsafe remote app path" >&2; exit 20 ;;
 esac
 cd "$app"
-test -d config
-test -f config/config.json
 test -d dist
 command -v sha256sum >/dev/null
 command -v tar >/dev/null
 command -v docker >/dev/null
 command -v realpath >/dev/null
+command -v df >/dev/null
+command -v stat >/dev/null
+command -v du >/dev/null
 app_real="$(realpath "$app")"
 container_running="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)"
 [ "$container_running" = "true" ] || { echo "GroupGuard container is not running; consistent online snapshot unavailable" >&2; exit 21; }
@@ -63,36 +64,46 @@ app_mount="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/ap
 container_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")"
 data_dir="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_DATA_DIR=//p' | tail -n 1)"
 backup_dir="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_BACKUP_DIR=//p' | tail -n 1)"
+config_path="$(printf '%s\n' "$container_env" | sed -n 's/^GROUPGUARD_CONFIG_PATH=//p' | tail -n 1)"
+dynamic_path="$(printf '%s\n' "$container_env" | sed -n 's/^DYNAMIC_COMMANDS_CONFIG_PATH=//p' | tail -n 1)"
 [ -n "$data_dir" ] || data_dir="/app/data"
 [ -n "$backup_dir" ] || backup_dir="/app/backups"
-case "$data_dir" in /app/*) ;; *) echo "GROUPGUARD_DATA_DIR must be under /app for this backup target" >&2; exit 23 ;; esac
-case "$backup_dir" in /app/*) ;; *) echo "GROUPGUARD_BACKUP_DIR must be under /app for this backup target" >&2; exit 24 ;; esac
+if [ -z "$config_path" ]; then
+  if [ -f "$app/config/config.json" ]; then config_path="/app/config/config.json"; else config_path="/app/config.json"; fi
+fi
+[ -n "$dynamic_path" ] || dynamic_path="/app/config/dynamic-commands/commands.json"
+for value in "$data_dir" "$backup_dir" "$config_path" "$dynamic_path"; do
+  case "$value" in /app/*) ;; *) echo "configured data/config/backup paths must be under /app for this backup target" >&2; exit 23 ;; esac
+done
 data_rel="${data_dir#/app/}"
 backup_rel="${backup_dir#/app/}"
-case "$data_rel" in ""|*..*|/*) echo "unsafe data directory" >&2; exit 25 ;; esac
-case "$backup_rel" in ""|*..*|/*) echo "unsafe backup directory" >&2; exit 26 ;; esac
+config_rel="${config_path#/app/}"
+dynamic_rel="${dynamic_path#/app/}"
+for value in "$data_rel" "$backup_rel" "$config_rel" "$dynamic_rel"; do
+  case "$value" in ""|*..*|/*) echo "unsafe configured path" >&2; exit 24 ;; esac
+done
 data_host="$app/$data_rel"
 backup_host="$app/$backup_rel"
+config_host="$app/$config_rel"
+dynamic_host="$app/$dynamic_rel"
 test -d "$data_host"
+test -f "$config_host"
+test ! -L "$config_host"
 mkdir -p "$backup_host"
-command -v df >/dev/null
-command -v stat >/dev/null
-command -v du >/dev/null
+case "$backup_dir" in "$data_dir"|"$data_dir"/*) echo "backup directory must not be inside dataDir" >&2; exit 25 ;; esac
+case "$data_dir" in "$backup_dir"|"$backup_dir"/*) echo "data directory must not be inside backupDir" >&2; exit 26 ;; esac
+mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
+for destination in $mount_destinations; do
+  case "$destination" in
+    /app/*) echo "nested Docker mount at $destination; refusing an incomplete host archive" >&2; exit 27 ;;
+  esac
+done
 db_bytes="$(stat -c %s "$data_host/groupguard.db")"
-source_kb="$(du -sk config dist "$data_host" | awk '{sum += $1} END {print sum + 0}')"
+source_kb="$(du -sk "$app/config" "$app/dist" "$data_host" "$config_host" "$dynamic_host" 2>/dev/null | awk '{sum += $1} END {print sum + 0}')"
 db_kb=$(( (db_bytes + 1023) / 1024 ))
 available_kb="$(df -Pk "$backup_host" | awk 'NR==2 {print $4}')"
 required_kb=$(( source_kb + db_kb + 65536 ))
 [ "$available_kb" -ge "$required_kb" ] || { echo "insufficient free space for consistent database snapshot" >&2; exit 30; }
-mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
-for destination in $mount_destinations; do
-  case "$destination" in
-    /app/*)
-      case "$data_dir" in "$destination"|"$destination"/*) echo "data directory is a nested Docker mount; refusing incomplete host archive" >&2; exit 27 ;; esac
-      case "$backup_dir" in "$destination"|"$destination"/*) echo "backup directory is a nested Docker mount; refusing incomplete host archive" >&2; exit 28 ;; esac
-      ;;
-  esac
-done
 snapshot_name=".manual-${archive_name##*/}-db.sqlite"
 snapshot_container="$backup_dir/$snapshot_name"
 snapshot_host="$backup_host/$snapshot_name"
@@ -107,21 +118,23 @@ trap cleanup EXIT
 node_script="$(printf '%s' "$node_script_b64" | base64 -d)"
 docker exec "$container" node -e "$node_script" "$data_dir/groupguard.db" "$snapshot_container"
 test -s "$snapshot_host"
-if [ -f package.json ]; then
-  tar -czf "$temporary_host" -C "$app" config dist package.json \
-    -C "$data_host" --exclude='./groupguard.db' --exclude='./groupguard.db-wal' --exclude='./groupguard.db-shm' --transform="s|^\./|$data_rel/|" . \
-    -C "$backup_host" --transform="s|^$snapshot_name$|$data_rel/groupguard.db|" "$snapshot_name"
-  package_present=true
-else
-  tar -czf "$temporary_host" -C "$app" config dist \
-    -C "$data_host" --exclude='./groupguard.db' --exclude='./groupguard.db-wal' --exclude='./groupguard.db-shm' --transform="s|^\./|$data_rel/|" . \
-    -C "$backup_host" --transform="s|^$snapshot_name$|$data_rel/groupguard.db|" "$snapshot_name"
-  package_present=false
+set -- -czf "$temporary_host" -C "$app"
+if [ -d "$app/config" ]; then set -- "$@" config; fi
+if [ -d "$app/dist" ]; then set -- "$@" dist; fi
+if [ -f "$app/config.json" ]; then set -- "$@" config.json; fi
+case "$config_rel" in config/*|config.json) ;; *) set -- "$@" "$config_rel" ;; esac
+if [ -f "$dynamic_host" ]; then
+  case "$dynamic_rel" in config/*|config.json) ;; "$config_rel") ;; *) set -- "$@" "$dynamic_rel" ;; esac
 fi
+if [ -f "$app/package.json" ]; then set -- "$@" package.json; fi
+set -- "$@" -C "$data_host" --exclude='./groupguard.db' --exclude='./groupguard.db-wal' --exclude='./groupguard.db-shm' --transform="s|^\./|$data_rel/|" .
+set -- "$@" -C "$backup_host" --transform="s|^$snapshot_name$|$data_rel/groupguard.db|" "$snapshot_name"
+tar "$@"
 tar -tzf "$temporary_host" > "$temporary_host.list"
-grep -q '^config/config.json$' "$temporary_host.list"
+grep -q "^$config_rel$" "$temporary_host.list"
 grep -q "^$data_rel/groupguard.db$" "$temporary_host.list"
 grep -q '^dist/' "$temporary_host.list"
+if [ -f "$dynamic_host" ]; then grep -q "^$dynamic_rel$" "$temporary_host.list"; fi
 if grep -q "^$data_rel/groupguard.db-wal$\|^$data_rel/groupguard.db-shm$" "$temporary_host.list"; then
   echo "archive unexpectedly contains live SQLite sidecars" >&2
   exit 29
@@ -131,7 +144,6 @@ mv -- "$temporary_host" "$archive_host"
 rm -f -- "$snapshot_host" "$temporary_host.list"
 trap - EXIT
 sha256sum "$archive_host" | awk '{print "backup_sha256=" $1}'
-printf 'backup_package_json_present=%s\n' "$package_present"
 printf 'backup_database_snapshot=vacuum_into_integrity_check_ok\n'
 '@
 $normalizedScript = $script.Replace([string][char]13 + [string][char]10, [string][char]10)
