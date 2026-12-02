@@ -9,6 +9,10 @@ import {
   listedGroupFileExists,
   normalizeGroupFileMirrorConfig,
   resolveTargetFileDeletionVerification,
+  canQueueGroupFileCleanup,
+  isGroupFileCleanupRetryDue,
+  MAX_PENDING_CLEANUP_PER_RULE,
+  MAX_CLEANUP_ATTEMPTS_PER_PASS,
   type GroupFileMirrorRule,
 } from '../src/services/group_file_mirror_service.ts';
 import {
@@ -59,6 +63,13 @@ function main(): void {
   assert.equal(rule.recallPreviousTargetMessage, true, 'target message recall defaults on');
   assert.equal(rule.syncSourceRecall, true, 'source recall sync defaults on');
   assert.equal(rule.retryCount, 3);
+  assert.equal(MAX_PENDING_CLEANUP_PER_RULE, 500);
+  assert.equal(MAX_CLEANUP_ATTEMPTS_PER_PASS, 5);
+  assert.equal(canQueueGroupFileCleanup(499), true);
+  assert.equal(canQueueGroupFileCleanup(500), false, 'failed cleanup backlog must stop accepting more records at its bound');
+  assert.equal(isGroupFileCleanupRetryDue({ attemptCount: 0, lastAttemptAt: 0 }, 1000), true);
+  assert.equal(isGroupFileCleanupRetryDue({ attemptCount: 1, lastAttemptAt: 1000 }, 120999), false, 'retry backoff prevents hot-looping failed cleanup');
+  assert.equal(isGroupFileCleanupRetryDue({ attemptCount: 1, lastAttemptAt: 1000 }, 121000), true);
 
   const listedResponse = {
     data: {
@@ -335,6 +346,9 @@ function main(): void {
   assert.match(serviceSource, /verifyTargetFileDeletion/);
   assert.match(serviceSource, /删除旧群文件后未确认消失/);
   assert.match(serviceSource, /保留待清理/);
+  assert.match(serviceSource, /group_file_mirror_cleanup_queue_full/);
+  assert.match(serviceSource, /MAX_CLEANUP_ATTEMPTS_PER_PASS/);
+  assert.match(serviceSource, /sourceRecalled/);
   assert.doesNotMatch(serviceSource, /旧群文件已不在文件库，按已清理处理/);
   assert.doesNotMatch(serviceSource, /send_group_forward_msg/);
 

@@ -738,7 +738,7 @@ export class GroupFileMirrorService {
     state.lastErrorAt = 0;
     state.lastError = '';
 
-    if (rule.keepLatestOnly && previous?.targetFileId && previous.targetFileId !== targetFileId) {
+    if (needsPreviousCleanup && previous?.targetFileId && previous.targetFileId !== targetFileId) {
       this.queueCleanup(state, previous);
     }
     this.saveState();
