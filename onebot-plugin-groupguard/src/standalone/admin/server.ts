@@ -104,7 +104,7 @@ function renderMainPage(): string {
   return renderHomePage()
     .replaceAll('GroupGuard SnowLuma 控制台', '群管系统控制台')
     .replace('用于修改 SnowLuma 独立版群管配置。保存前会自动备份，并刷新运行时配置。', '用于管理机器人群管功能。保存前会自动备份，并立即刷新运行设置。')
-    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="targetFilePushLink" href="/target-file-push.html">定向文件推送</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>')
+    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="targetFilePushLink" href="/target-file-push.html">定向文件推送</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>\n    <a class="tablink" id="storageLink" href="/storage.html">存储管理</a>')
     .replaceAll('SUB玩法', '娱乐玩法')
     .replaceAll('ELE构建', '构建工具')
     .replace('<option value="free">free</option><option value="pro" selected>pro</option><option value="enterprise">enterprise</option>', '<option value="free">免费版</option><option value="pro" selected>专业版</option><option value="enterprise">企业版</option>');
