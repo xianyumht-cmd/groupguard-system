@@ -34,7 +34,8 @@ export function listBackups(options: SnowLumaAdminServerOptions) {
 
 export async function createSnapshot(options: SnowLumaAdminServerOptions) {
   fs.mkdirSync(options.backupDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  const compactStamp = new Date().toISOString().replace(/[-:TZ.]/g, '');
+  const stamp = `${compactStamp.slice(0, 8)}-${compactStamp.slice(8, 14)}`;
   const snapshotDir = path.join(options.backupDir, `webui-${stamp}-${randomUUID().slice(0, 8)}`);
   fs.mkdirSync(snapshotDir, { recursive: false, mode: 0o700 });
   const copied: Array<{ label: string; path: string; sizeBytes: number; sha256: string; }> = [];

@@ -1,6 +1,7 @@
 const sharedBuildTail = Object.freeze([
   'verify:query-delivery-observability',
   'verify:ux-integration',
+  'verify:storage-lifecycle',
   'verify:intranet-shard-command',
   'verify:all-query-fast-migration',
   'verify:intranet-battle-command',
