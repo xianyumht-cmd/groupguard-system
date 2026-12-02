@@ -77,9 +77,12 @@ test -d "$data_host"
 mkdir -p "$backup_host"
 command -v df >/dev/null
 command -v stat >/dev/null
+command -v du >/dev/null
 db_bytes="$(stat -c %s "$data_host/groupguard.db")"
+source_kb="$(du -sk config dist "$data_host" | awk '{sum += $1} END {print sum + 0}')"
+db_kb=$(( (db_bytes + 1023) / 1024 ))
 available_kb="$(df -Pk "$backup_host" | awk 'NR==2 {print $4}')"
-required_kb=$(( (db_bytes * 12 / 10 + 65535) / 1024 + 65536 ))
+required_kb=$(( source_kb + db_kb + 65536 ))
 [ "$available_kb" -ge "$required_kb" ] || { echo "insufficient free space for consistent database snapshot" >&2; exit 30; }
 mount_destinations="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$container")"
 for destination in $mount_destinations; do
