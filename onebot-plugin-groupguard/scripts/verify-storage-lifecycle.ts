@@ -54,6 +54,10 @@ try {
     gameplayInsert.run('group-a','test','old-batch','','',0,'','', '{}', now - 100 * 86400000);
   }
   legacy.exec('COMMIT');
+  const gameplayPlan = legacy.prepare('EXPLAIN QUERY PLAN SELECT id FROM sub_gameplay_events WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT 500').all(now);
+  assert.ok(gameplayPlan.some((row: any) => String(row.detail || '').includes('idx_sub_gameplay_events_retention')), 'gameplay retention scan must use its time index');
+  const joinPlan = legacy.prepare('EXPLAIN QUERY PLAN SELECT id FROM join_logs WHERE timestamp < ? ORDER BY timestamp ASC, id ASC LIMIT 500').all(now);
+  assert.ok(joinPlan.some((row: any) => String(row.detail || '').includes('idx_join_logs_retention')), 'join retention scan must use its time index');
   const insertRecall = legacy.prepare('INSERT INTO recall_tasks(task_id,group_id,message_id,target_user_id,reason,status,created_at,due_at,next_retry_at,attempt_count,max_attempts,last_code,last_error,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
   insertRecall.run('pending-recall','group-a','message-a','','test','pending',now-10*86400000,now-9*86400000,now-8*86400000,0,2,'','',now-10*86400000);
   insertRecall.run('old-success-recall','group-a','message-b','','test','success',now-10*86400000,now-9*86400000,now-8*86400000,1,2,'','',now-4*86400000);
@@ -112,7 +116,8 @@ try {
     const dir = path.join(backupDir, name);
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'state.bin'), 'data');
-    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ schema: 'groupguard-webui-snapshot.v1', databaseIntegrityCheck: 'ok' }));
+    fs.writeFileSync(path.join(dir, 'groupguard.db'), 'db');
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ schema: 'groupguard-webui-snapshot.v1', databaseIntegrityCheck: 'ok', files: [{ path: 'groupguard.db', sizeBytes: 2, sha256: 'test' }] }));
     const mtime = new Date(now - i * 86400000);
     fs.utimesSync(dir, mtime, mtime);
   }
