@@ -150,6 +150,16 @@ try {
   assert.equal(maintenance.status, 'completed');
   assert.ok(Number((maintenance.backups as any).removedCount) >= 4);
   assert.equal(storageAdapter.getStorageMaintenanceHistory().length, 1);
+
+  const invalidBackupPath = path.join(root, 'backup-path-is-a-file');
+  fs.writeFileSync(invalidBackupPath, 'not a directory');
+  await assert.rejects(
+    () => storageLifecycleService.runNow({ ...paths, backupDir: invalidBackupPath }),
+    /ENOTDIR|not a directory/i,
+  );
+  const maintenanceHistory = storageAdapter.getStorageMaintenanceHistory();
+  assert.equal(maintenanceHistory[0].status, 'failed', 'failed maintenance must be persisted in history');
+  assert.equal(maintenanceHistory[0].stage, 'backup_rotation');
   assert.equal(storageLifecycleService.preview(paths).backups.candidateCount, 0);
   assert.ok(fs.existsSync(path.join(backupDir, 'rotation')), 'unknown backup directories must be preserved');
   assert.ok(fs.existsSync(snapshotPath), 'unmanaged database snapshots must be preserved');
