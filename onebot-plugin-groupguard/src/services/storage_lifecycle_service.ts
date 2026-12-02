@@ -314,7 +314,7 @@ export class StorageLifecycleService {
           removedBytes += Number(item.sizeBytes || 0);
         }
         const result = {
-          status: 'success',
+          status: 'completed',
           startedAt,
           completedAt: Date.now(),
           database,
