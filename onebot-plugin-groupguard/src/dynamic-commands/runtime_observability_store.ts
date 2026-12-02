@@ -60,6 +60,8 @@ function storePath(): string { return path.resolve(contextStateService.getDataDi
 const MAX_PLUGIN_METRICS = 200;
 const MAX_COMMAND_METRICS = 500;
 const MAX_USAGE_PER_OWNER = 200;
+const MAX_ERROR_METRICS = 100;
+const MAX_USAGE_OWNERS = 500;
 const pluginMetrics = new Map<string, AggregatedMetricState & { errorCounts: Record<string, number>; }>();
 const commandMetrics = new Map<string, AggregatedMetricState>();
 const errorMetrics = new Map<string, number>();
@@ -104,10 +106,21 @@ function ensureStoreLoaded(): void {
     for (const [errorType, count] of Object.entries(parsed.errorMetrics || {})) {
       errorMetrics.set(errorType, Number(count || 0));
     }
+    trimMap(pluginMetrics, MAX_PLUGIN_METRICS);
+    trimMap(commandMetrics, MAX_COMMAND_METRICS);
+    trimMap(errorMetrics, MAX_ERROR_METRICS);
     // Legacy raw user/group rankings are intentionally not imported into telemetry.
     if (Object.keys(parsed.userUsage || {}).length || Object.keys(parsed.groupUsage || {}).length) schedulePersist();
   } catch (error) {
     loggingStateService.warn(`[RuntimeObservability] failed to load metrics store: ${error}`);
+  }
+}
+
+function trimMap<T>(map: Map<string, T>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value as string | undefined;
+    if (!oldest) break;
+    map.delete(oldest);
   }
 }
 
@@ -161,6 +174,10 @@ function incrementUsage(map: Map<string, Map<string, number>>, ownerId: string, 
   }
   const usage = map.get(ownerId)!;
   usage.set(targetId, (usage.get(targetId) || 0) + 1);
+  if (map.size > MAX_USAGE_OWNERS) {
+    const oldestOwner = map.keys().next().value as string | undefined;
+    if (oldestOwner) map.delete(oldestOwner);
+  }
   if (usage.size > MAX_USAGE_PER_OWNER) {
     const keys = Array.from(usage.keys());
     for (let i = 0; i < keys.length - MAX_USAGE_PER_OWNER; i += 1) {
@@ -220,7 +237,9 @@ export function recordCommandExecutionMetric(input: {
   updateAggregate(commandMetric, input.latencyMs, input.succeeded, input.errorType);
   if (input.errorType) {
     pluginMetric.errorCounts[input.errorType] = (pluginMetric.errorCounts[input.errorType] || 0) + 1;
+    errorMetrics.delete(input.errorType);
     errorMetrics.set(input.errorType, (errorMetrics.get(input.errorType) || 0) + 1);
+    trimMap(errorMetrics, MAX_ERROR_METRICS);
   }
   // Identity-free metrics; anonymous group analysis is owned by the UX store.
   schedulePersist();

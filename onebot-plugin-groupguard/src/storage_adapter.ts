@@ -904,7 +904,7 @@ export class StorageAdapter {
       const chunk = list.slice(i, i + 500);
       tx(() => {
         for (const r of chunk) {
-          stmt.run(groupId, String(r.userId || ''), '', r.passphraseMatched ? 1 : 0, String(r.action || 'reject'), String(r.reason || '').slice(0, 240), toNumber(r.timestamp, Date.now()));
+          stmt.run(groupId, String(r.userId || ''), '', r.passphraseMatched ? 1 : 0, String(r.action || 'reject'), (/期望:|实际:/.test(String(r.reason || '')) ? '暗号验证失败' : String(r.reason || '').slice(0, 240)), toNumber(r.timestamp, Date.now()));
         }
       });
     }
@@ -1279,7 +1279,7 @@ export class StorageAdapter {
       '',
       entry.passphraseMatched ? 1 : 0,
       String(entry.action || 'reject'),
-      String(entry.reason || '').slice(0, 240),
+      (/期望:|实际:/.test(String(entry.reason || '')) ? '暗号验证失败' : String(entry.reason || '').slice(0, 240)),
       toNumber(entry.timestamp, Date.now())
     );
   }
