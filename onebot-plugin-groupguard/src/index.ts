@@ -28,6 +28,7 @@ import { handlePluginEvent } from './runtime/runtime_event_pipeline';
 import { saveConfig, initCommandValidation } from './commands';
 import { flushPassiveService, stopPassiveServiceTimers } from './services/passive_service';
 import { stopJoinVerifier } from './join_verifier';
+import { storageLifecycleService } from './services/storage_lifecycle_service';
 
 export let plugin_config_ui: unknown[] = [];
 let configFlushTimer: NodeJS.Timeout | null = null;
@@ -163,7 +164,8 @@ async function initializeOnce(ctx: GroupGuardRuntimeContext): Promise<void> {
   }
 
   await initDB();
-  initInviteService(ctx.configDir);
+  storageLifecycleService.start({ workDir: ctx.workDir, dataDir: ctx.dataDir, configPath: ctx.configPath, backupDir: ctx.backupDir, dynamicCommandsConfigPath: ctx.dynamicCommandsConfigPath }, loggingStateService);
+  initInviteService(ctx.dataDir);
   startSelfRecallRecovery();
   authManager.init();
   startLolPatchNotifier(ctx);
@@ -234,6 +236,7 @@ export async function shutdownGroupGuard(): Promise<void> {
     configFlushTimer = null;
   }
   stopLolPatchNotifier();
+  await storageLifecycleService.stop();
   authManager.cleanup();
   stopSelfRecallRecovery();
   try {

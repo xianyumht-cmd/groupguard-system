@@ -213,3 +213,22 @@ Never commit translation API keys or other runtime secrets.
 - Create and validate a rollback point before code switch when using the audited deploy workflow.
 - Persisted deployment state is untrusted data; remote helpers parse it as data and never `source`, dot-load, or `eval` it.
 - A failed post-switch exact-build/health check must restore the previous code or clearly surface incomplete recovery.
+
+
+## Storage lifecycle operations
+
+1. Open the admin WebUI and select 存储管理 (/storage.html).
+2. On first upgrade, inspect the read-only overview. Automatic maintenance remains disabled.
+3. Review the generated preview: historical rows, legacy join-answer redaction count, terminal task count, and exact managed backup candidates.
+4. Run manual cleanup only after reviewing the preview. Cleanup is bounded per table and may require subsequent runs for a large backlog.
+5. Enable automatic maintenance only when the preview and retention policy are accepted. It then runs every six hours.
+6. Use 创建一致性备份快照 before risky configuration or release changes. The snapshot includes a standalone SQLite database produced by VACUUM INTO, an integrity-check result and SHA-256 manifest.
+7. Monitor the disk warning (90% used or less than 512 MiB available). Snapshot creation and self-update extraction refuse to consume the configured reserve when filesystem statistics are available.
+
+Do not copy a live groupguard.db together with its -wal/-shm files as a backup. Do not run VACUUM against the live database while the service is active.
+
+### SnowLuma host backup script
+
+scripts/ops/Backup-SnowLuma.ps1 is restricted to the 89 SnowLuma host path and groupguard-snowluma container. It checks the /app bind mount and aborts if data/backup directories are nested Docker mounts that the host archive would miss. It creates and verifies a consistent SQLite snapshot inside the running container before archiving. Do not reuse its default host/container/path on another machine without first verifying that machine's actual mounts and runtime environment.
+
+A live restore rehearsal on the actual ARM host remains required before treating a backup as proven recoverable. See STORAGE_LIFECYCLE.md.

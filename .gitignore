@@ -12,3 +12,16 @@ $null
 **/data/target-file-push-state.json
 **/data/target-file-push-target-state.json
 **/data/target-file-push-temp/
+
+# GroupGuard runtime state, telemetry, and logs are host-owned data, never source assets.
+onebot-plugin-groupguard/data/command-plugin-state.json*
+onebot-plugin-groupguard/data/dynamic-command-*.json*
+onebot-plugin-groupguard/data/runtime-observability.json*
+onebot-plugin-groupguard/data/target-file-push-state.json*
+onebot-plugin-groupguard/data/target-file-push-target-state.json*
+onebot-plugin-groupguard/data/target-file-push-temp/
+onebot-plugin-groupguard/data/group-file-mirror-state.json*
+onebot-plugin-groupguard/data/lol-patch-notifications.json*
+onebot-plugin-groupguard/data/invite_stats/
+onebot-plugin-groupguard/log/
+onebot-plugin-groupguard/backups/

@@ -33,16 +33,28 @@ assert.match(deploy, /-SkipBuild is disabled for production deployment/);
 
 const backup = read('scripts/ops/Backup-SnowLuma.ps1');
 for (const marker of [
-  'test -f config/config.json',
-  'test -d config',
-  'test -d data',
+  'GROUPGUARD_CONFIG_PATH',
+  'config_path=',
+  'test -f "$config_host"',
+  'test ! -L "$config_host"',
+  'GROUPGUARD_DATA_DIR',
+  'GROUPGUARD_BACKUP_DIR',
   'test -d dist',
-  'set -- config data dist',
-  'if [ -f package.json ]',
+  'GROUPGUARD_DATA_DIR',
+  'GROUPGUARD_BACKUP_DIR',
+  'data_host=',
+  'backup_host=',
+  'docker inspect --format',
+  'VACUUM INTO',
+  'PRAGMA integrity_check',
+  "--exclude='./groupguard.db-wal'",
+  "--exclude='./groupguard.db-shm'",
+  'if [ -f "$app/package.json" ]',
   'umask 077',
   'tar -tzf',
   'chmod 600',
-  'sha256sum'
+  'sha256sum',
+  'insufficient free space for consistent database snapshot'
 ]) {
   assert.ok(backup.includes(marker), `backup safety marker missing: ${marker}`);
 }

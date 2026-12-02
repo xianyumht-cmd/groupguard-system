@@ -9,10 +9,11 @@ import type { CommandPluginMetadata, CommandPluginRuntimeState, DynamicCommandDe
 const registeredCommandPlugins = new Map<string, CommandPlugin>();
 const pluginRuntimeStates = new Map<string, CommandPluginRuntimeState>();
 function getPluginRuntimeStorePath(): string {
+  const dataDir = contextStateService.getDataDir();
   const configDir = contextStateService.getConfigDir();
-  return configDir
-    ? path.resolve(configDir, 'command-plugin-state.json')
-    : path.resolve(process.cwd(), 'data', 'command-plugin-state.json');
+  return dataDir
+    ? path.resolve(dataDir, 'command-plugin-state.json')
+    : path.resolve(configDir || process.cwd(), 'data', 'command-plugin-state.json');
 }
 let pluginRuntimeStoreInitialized = false;
 let commandPluginStoreVersion = 0;
@@ -30,17 +31,26 @@ function normalizeRuntimeState(input: unknown): CommandPluginRuntimeState {
   };
 }
 
+function getLegacyPluginRuntimeStorePath(): string {
+  const configDir = contextStateService.getConfigDir();
+  return configDir ? path.resolve(configDir, 'command-plugin-state.json') : '';
+}
+
 function ensurePluginRuntimeStoreLoaded(): void {
   if (pluginRuntimeStoreInitialized) return;
   pluginRuntimeStoreInitialized = true;
   try {
     const storePath = getPluginRuntimeStorePath();
-    if (!fs.existsSync(storePath)) return;
-    const raw = fs.readFileSync(storePath, 'utf8');
+    const legacyPath = getLegacyPluginRuntimeStorePath();
+    const sourcePath = fs.existsSync(storePath) ? storePath : (legacyPath && fs.existsSync(legacyPath) ? legacyPath : '');
+    if (!sourcePath) return;
+    if (fs.statSync(sourcePath).size > 2 * 1024 * 1024) throw new Error('command_plugin_state_too_large');
+    const raw = fs.readFileSync(sourcePath, 'utf8');
     const parsed = JSON.parse(raw) as { plugins?: Record<string, unknown>; };
     for (const [pluginId, state] of Object.entries(parsed.plugins || {})) {
       pluginRuntimeStates.set(pluginId, normalizeRuntimeState(state));
     }
+    if (sourcePath !== storePath) savePluginRuntimeStore();
   } catch (error) {
     loggingStateService.warn(`[CommandPluginStore] runtime state load failed: ${error}`);
   }
@@ -51,10 +61,12 @@ function savePluginRuntimeStore(): void {
   try {
     const storePath = getPluginRuntimeStorePath();
     fs.mkdirSync(path.dirname(storePath), { recursive: true });
-    fs.writeFileSync(storePath, JSON.stringify({
+    const tempPath = `${storePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tempPath, JSON.stringify({
       version: 1,
       plugins: Object.fromEntries(pluginRuntimeStates.entries())
     }, null, 2), 'utf8');
+    fs.renameSync(tempPath, storePath);
   } catch (error) {
     loggingStateService.warn(`[CommandPluginStore] runtime state save failed: ${error}`);
   }

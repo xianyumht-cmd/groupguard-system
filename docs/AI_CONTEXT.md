@@ -91,3 +91,19 @@ The 2026-09 security/reliability audit campaign is complete. Runtime/security co
 Deferred maintenance such as broad `any` reduction, `StorageAdapter` decomposition, additional architecture-lint coverage and unused-symbol cleanup is not a release blocker. Reopen such work only as an explicit bounded maintenance task with fresh current-main evidence.
 
 PR #56 (`perf: trace queued query delivery stages`) is an independent performance-observability change. Do not merge or fold it into unrelated maintenance without fresh scope review.
+
+
+## Data lifecycle and storage governance (2026-12-02)
+
+- Current main after GG-UX-001 is 580f9176; PR #99 is merged. PR #56 and #97 remain open historical work.
+- GG-STORAGE-001 is developed on feat/gg-storage-lifecycle-20261202 / draft PR #100, not directly on main.
+- SQLite is the primary durable store under configured dataDir; runtime JSON state also belongs under configured dataDir; backups belong under configured backupDir.
+- Startup storage inventory is read-only. Automatic maintenance defaults OFF and only runs every six hours after an administrator enables it.
+- Retention is explicit and table-scoped. Core business tables, secrets, pending work and active tasks are protected.
+- Cleanup is bounded to 5,000 rows per table per maintenance pass. Large backlogs drain across later passes.
+- SQLite WAL and freelist metrics are visible. A PASSIVE checkpoint is allowed; live blocking VACUUM is not part of automatic maintenance.
+- Consistent backups use VACUUM INTO plus PRAGMA integrity_check; raw live DB/WAL/SHM copies are not valid backup evidence.
+- Runtime JSON state and logs must not be committed. Current tracked runtime copies were removed and ignore rules added, but public Git history was not rewritten.
+- data/pianzi-index.js is a source asset and remains tracked; do not ignore the entire data/ directory.
+- WebUI storage page: /storage.html; APIs: /api/storage/overview, /api/storage/preview, /api/storage/maintenance.
+- No live ARM host capacity or restore rehearsal is claimed until performed on the actual deployment host.

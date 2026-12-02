@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 import { applyWebUiTheme } from '../src/standalone/admin/webui_theme.ts';
 import { renderHomePage } from '../src/standalone/admin/static_page.ts';
 import { renderUxPage } from '../src/standalone/admin/ux_page.ts';
+import { renderStoragePage } from '../src/standalone/admin/storage_page.ts';
 import { renderQaPage } from '../src/standalone/admin/qa_page.ts';
 import { renderGroupFileMirrorPage } from '../src/standalone/admin/group_file_mirror_page.ts';
 
@@ -14,17 +15,27 @@ function mainPage(): string {
   return renderHomePage()
     .replaceAll('GroupGuard SnowLuma 控制台', '群管系统控制台')
     .replace('用于修改 SnowLuma 独立版群管配置。保存前会自动备份，并刷新运行时配置。', '用于管理机器人群管功能。保存前会自动备份，并立即刷新运行设置。')
-    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>');
+    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>\n    <a class="tablink" id="storageLink" href="/storage.html">存储管理</a>');
 }
 
 const html: Record<string, string> = {
   '/': applyWebUiTheme(mainPage()),
   '/qa.html': applyWebUiTheme(renderQaPage()),
   '/ux.html': applyWebUiTheme(renderUxPage()),
+  '/storage.html': applyWebUiTheme(renderStoragePage()),
   '/group-file-mirror.html': applyWebUiTheme(renderGroupFileMirrorPage()),
 };
 
 function payload(pathname: string): unknown {
+  if (pathname === '/api/storage/overview') return {
+    generatedAt:1700000000000,automaticMaintenanceEnabled:false,
+    disk:{data:{available:true,totalBytes:4*1024*1024*1024,availableBytes:3*1024*1024*1024,usedBytes:1024*1024*1024,freeBytes:3*1024*1024*1024,usedPercent:25},backups:{available:true,totalBytes:4*1024*1024*1024,availableBytes:3*1024*1024*1024,usedBytes:1024*1024*1024,freeBytes:3*1024*1024*1024,usedPercent:25}},
+    assets:{data:{exists:true,totalBytes:1024*1024,fileCount:12},backups:{exists:true,totalBytes:2048,fileCount:2},config:{exists:true,sizeBytes:100},dynamicCommands:{exists:true,sizeBytes:200}},
+    database:{dbPath:'/tmp/groupguard.db',tableCounts:{join_logs:10,signin:3,ux_query_requests:20},database:{dbBytes:1024*1024,walBytes:4096,shmBytes:32768,pageCount:256,pageSize:4096,freePages:4,reclaimableBytes:16384,journalMode:'wal',journalSizeLimit:16777216}},
+    policy:{protectedBusinessData:['signin']},history:[]
+  };
+  if (pathname === '/api/storage/preview') return {database:{items:[{table:'join_logs',totalRows:10,plannedDeleteRows:2,maxAgeDays:30,maxRows:10000}],totalPlannedDeleteRows:2,privacyRedactionRows:1},backups:{candidateCount:1,candidateBytes:4096,candidates:[]}};
+  if (pathname === '/api/storage/maintenance') return {ok:true,status:'completed',database:{totalDeletedRows:2},backups:{removedCount:1}};
   if (pathname === '/api/ux/feedback') return {ok:true};
   if (pathname === '/api/ux/overview') return {
     build:'test-build', recognized:1, admitted:1, pending:0, replyRate:1, p50:125, p95:125, p99:125, unknown:0,
@@ -138,4 +149,25 @@ test('UX page shows live-shaped metrics, switches windows, opens trace and saves
   expect((await sent).postDataJSON()).toEqual({traceId:'test-trace',category:'slow'});
   await expect(page.locator('#uxFeedbackStatus')).toContainText('已标记');
   await page.screenshot({path:test.info().outputPath('desktop-ux.png'),fullPage:true});
+});
+
+
+test('storage dashboard renders measured capacity, previews retention and submits explicit maintenance actions', async ({page}) => {
+  await page.setViewportSize({width:1280,height:900});
+  await page.goto(`${origin}/storage.html?token=${TOKEN}`,{waitUntil:'domcontentloaded'});
+  await expect(page.locator('#storageMetrics')).toContainText('3.0 GB');
+  await expect(page.locator('#storageDbSummary')).toContainText('wal');
+  await expect(page.locator('#storageTables')).toContainText('signin');
+  await expect(page.locator('#storagePreviewSummary')).toContainText('预计删除 2 条历史记录');
+  await expect(page.locator('#storageRun')).toBeEnabled();
+  const runRequest=page.waitForRequest(request=>request.url().includes('/api/storage/maintenance')&&request.method()==='POST');
+  await page.locator('#storageRun').click();
+  expect((await runRequest).postDataJSON()).toEqual({action:'run',confirmed:true});
+  const autoRequest=page.waitForRequest(request=>request.url().includes('/api/storage/maintenance')&&request.method()==='POST');
+  await page.locator('#storageAuto').click();
+  expect((await autoRequest).postDataJSON()).toEqual({action:'enable'});
+  const backupRequest=page.waitForRequest(request=>request.url().includes('/api/backups/snapshot')&&request.method()==='POST');
+  await page.locator('#storageBackup').click();
+  await backupRequest;
+  await page.screenshot({path:test.info().outputPath('desktop-storage.png'),fullPage:true});
 });

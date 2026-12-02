@@ -211,3 +211,21 @@ WebUI authenticated confirmation
 ```
 
 The supervisor intentionally stays in the old process image while `dist` is replaced, so it can restore the previous files even when the newly written worker cannot start. The updater is enabled only when the current Node entry resolves exactly to the managed SnowLuma dist under the active work directory. Runtime config, SQLite/data, logs, credentials, and unrelated application directories are outside the replacement set.
+
+
+## Storage lifecycle and capacity governance (GG-STORAGE-001)
+
+The storage lifecycle service is a lightweight module over the existing SQLite database and filesystem. It does not introduce another database or resident monitoring daemon.
+
+- StorageLifecycleService performs a read-only startup inventory, owns a single six-hour timer, prevents overlapping maintenance runs, and stores the last 20 maintenance results in storage_meta.
+- StorageAdapter exposes all-table counts, DB/WAL/SHM bytes, page/free-page counts, previewable retention and bounded cleanup.
+- Automatic cleanup is disabled by default and requires an explicit admin action. Manual execution is always preceded by a server-generated preview.
+- Historical tables have explicit age/count limits; business tables and non-terminal tasks are not in the deletion allowlist.
+- Cleanup batches are capped at 5,000 rows per table/pass to constrain lock duration and ARM CPU/memory use.
+- The WebUI reads storage overview and preview APIs; it does not enumerate arbitrary filesystem paths for deletion.
+- Backups are limited to exact managed WebUI/manual names, retain the newest valid backup in each class, and apply age/count/byte budgets.
+- SQLite snapshots use VACUUM INTO to a new file, followed by PRAGMA integrity_check; automatic maintenance uses PASSIVE checkpoint only.
+- Snapshot creation and self-update extraction use filesystem free-space preflight with a 64 MiB reserve where statfs is supported.
+- Runtime JSON stores resolve under configured dataDir; legacy command-plugin state is read from the previous config-root path and migrated atomically.
+
+See STORAGE_LIFECYCLE.md for policy values, API contracts, protected data, and recovery procedure.

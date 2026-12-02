@@ -60,6 +60,7 @@ interface MirrorRecord {
   targetFolderId?: string;
   targetMessageId: string;
   mirroredAt: number;
+  sourceRecalled?: boolean;
 }
 
 interface CleanupRecord {
@@ -72,6 +73,8 @@ interface CleanupRecord {
   messageRecalled: boolean;
   fileDeleted: boolean;
   queuedAt: number;
+  attemptCount?: number;
+  lastAttemptAt?: number;
 }
 
 interface MirrorRuleState {
@@ -114,7 +117,26 @@ const RECENT_MESSAGE_TTL_MS = 10 * 60 * 1000;
 const MAX_RECENT_MESSAGE_KEYS = 4000;
 const MAX_QUEUED_TASKS_PER_RULE = 64;
 const MAX_QUEUED_BYTES_PER_RULE = 2 * 1024 * 1024 * 1024;
+export const MAX_PENDING_CLEANUP_PER_RULE = 500;
+export const MAX_CLEANUP_ATTEMPTS_PER_PASS = 5;
+const CLEANUP_RETRY_BASE_MS = 60 * 1000;
+const CLEANUP_RETRY_MAX_MS = 6 * 60 * 60 * 1000;
 const TARGET_FILE_DELETE_VERIFY_DELAYS_MS = [0, 1500, 5000] as const;
+
+export function canQueueGroupFileCleanup(pendingCount: number): boolean {
+  return Math.max(0, Number(pendingCount) || 0) < MAX_PENDING_CLEANUP_PER_RULE;
+}
+
+export function isGroupFileCleanupRetryDue(
+  record: { attemptCount?: unknown; lastAttemptAt?: unknown },
+  now = Date.now(),
+): boolean {
+  const lastAttemptAt = Math.max(0, Number(record.lastAttemptAt) || 0);
+  if (!lastAttemptAt) return true;
+  const attempts = Math.max(0, Math.min(16, Math.floor(Number(record.attemptCount) || 0)));
+  const delay = Math.min(CLEANUP_RETRY_MAX_MS, CLEANUP_RETRY_BASE_MS * (2 ** attempts));
+  return now - lastAttemptAt >= delay;
+}
 
 function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -642,6 +664,19 @@ export class GroupFileMirrorService {
     }
 
     await this.cleanupPending(rule, state);
+    const previous = state.current;
+    const needsPreviousCleanup = Boolean(
+      rule.keepLatestOnly
+      && previous?.targetFileId
+      && (rule.deletePreviousTargetFile || rule.recallPreviousTargetMessage)
+      && !state.pendingCleanup.some(item => item.targetGroupId === previous.targetGroupId && item.targetFileId === previous.targetFileId),
+    );
+    if (needsPreviousCleanup && !canQueueGroupFileCleanup(state.pendingCleanup.length)) {
+      state.lastErrorAt = Date.now();
+      state.lastError = `group_file_mirror_cleanup_queue_full:pending=${state.pendingCleanup.length}`;
+      this.saveState();
+      throw new Error('group_file_mirror_cleanup_queue_full');
+    }
 
     const runtime = this.requireRuntime();
     const sourceUrlData = this.requireHostSuccess(
@@ -685,7 +720,6 @@ export class GroupFileMirrorService {
       }
     }
 
-    const previous = state.current;
     state.current = {
       sourceGroupId: rule.sourceGroupId,
       sourceUploaderId: uploaderId,
@@ -704,7 +738,7 @@ export class GroupFileMirrorService {
     state.lastErrorAt = 0;
     state.lastError = '';
 
-    if (rule.keepLatestOnly && previous?.targetFileId && previous.targetFileId !== targetFileId) {
+    if (needsPreviousCleanup && previous?.targetFileId && previous.targetFileId !== targetFileId) {
       this.queueCleanup(state, previous);
     }
     this.saveState();
@@ -713,8 +747,14 @@ export class GroupFileMirrorService {
     this.log('info', `规则 ${rule.id} 已搬运 ${file.name} (${Math.round(file.size / 1024 / 1024 * 100) / 100} MB) ${rule.sourceGroupId} -> ${rule.targetGroupId}`);
   }
 
-  private queueCleanup(state: MirrorRuleState, record: MirrorRecord): void {
-    if (state.pendingCleanup.some(item => item.targetGroupId === record.targetGroupId && item.targetFileId === record.targetFileId)) return;
+  private queueCleanup(state: MirrorRuleState, record: MirrorRecord): boolean {
+    if (state.pendingCleanup.some(item => item.targetGroupId === record.targetGroupId && item.targetFileId === record.targetFileId)) return true;
+    if (!canQueueGroupFileCleanup(state.pendingCleanup.length)) {
+      state.lastErrorAt = Date.now();
+      state.lastError = `group_file_mirror_cleanup_queue_full:pending=${state.pendingCleanup.length}`;
+      this.log('error', state.lastError);
+      return false;
+    }
     state.pendingCleanup.push({
       targetGroupId: record.targetGroupId,
       targetFileId: record.targetFileId,
@@ -725,14 +765,25 @@ export class GroupFileMirrorService {
       messageRecalled: !record.targetMessageId,
       fileDeleted: !record.targetFileId,
       queuedAt: Date.now(),
+      attemptCount: 0,
+      lastAttemptAt: 0,
     });
+    return true;
   }
 
   private async cleanupPending(rule: GroupFileMirrorRule, state: MirrorRuleState): Promise<void> {
-    if (!state.pendingCleanup.length) return;
+    if (!state.pendingCleanup.length && !state.current?.sourceRecalled) return;
     const remaining: CleanupRecord[] = [];
     let fileCleanupRetained = false;
+    let processed = 0;
     for (const item of state.pendingCleanup) {
+      if (processed >= MAX_CLEANUP_ATTEMPTS_PER_PASS || !isGroupFileCleanupRetryDue(item)) {
+        remaining.push(item);
+        continue;
+      }
+      item.attemptCount = Math.min(1000, Math.max(0, Number(item.attemptCount) || 0) + 1);
+      item.lastAttemptAt = Date.now();
+      processed += 1;
       await this.cleanupTarget(rule, item);
       const messageDone = !rule.recallPreviousTargetMessage || item.messageRecalled;
       const fileDone = !rule.deletePreviousTargetFile || item.fileDeleted;
@@ -740,10 +791,16 @@ export class GroupFileMirrorService {
       if (rule.deletePreviousTargetFile && !item.fileDeleted) fileCleanupRetained = true;
     }
     state.pendingCleanup = remaining;
-    if (fileCleanupRetained) {
+    if (state.current?.sourceRecalled && canQueueGroupFileCleanup(state.pendingCleanup.length)) {
+      const recalled = state.current;
+      if (this.queueCleanup(state, recalled)) delete state.current;
+    }
+    if (fileCleanupRetained || state.pendingCleanup.length >= MAX_PENDING_CLEANUP_PER_RULE) {
       const retained = remaining.find(item => !item.fileDeleted);
       state.lastErrorAt = Date.now();
-      state.lastError = `旧群文件删除后尚未确认消失，已保留待清理 file=${retained?.targetFileId || 'unknown'}`;
+      state.lastError = state.pendingCleanup.length >= MAX_PENDING_CLEANUP_PER_RULE
+        ? `群文件待清理队列已达上限 ${MAX_PENDING_CLEANUP_PER_RULE}，新搬运将暂停`
+        : `旧群文件删除后尚未确认消失，已保留待清理 file=${retained?.targetFileId || 'unknown'}`;
     }
     this.saveState();
   }
@@ -829,7 +886,11 @@ export class GroupFileMirrorService {
     const state = this.getRuleState(rule.id);
     const current = state.current;
     if (!current || current.sourceMessageId !== sourceMessageId) return;
-    this.queueCleanup(state, current);
+    if (!this.queueCleanup(state, current)) {
+      current.sourceRecalled = true;
+      this.saveState();
+      return;
+    }
     delete state.current;
     this.saveState();
     await this.cleanupPending(rule, state);

@@ -322,3 +322,15 @@ The name had been hardcoded in the plugin trigger, dispatcher prefix list, legac
 - `海符榜 亚索` and `海斗 亚索` both work; only the canonical name appears in replies, logs, and the admin tester.
 - Dated audit/plan documents under `docs/audits`, `docs/plans`, and `docs/contracts` keep the historical name on purpose; they record past runs, not current commands.
 - Removing the alias later is a one-line change to `ARAM_COMMAND_LEGACY_NAMES` plus the verifier expectations.
+
+
+## 2026-12-02 — GG-STORAGE-001 lifecycle defaults
+
+- Keep automatic maintenance disabled by default; startup inventory is read-only. Admins preview before manual cleanup and explicitly enable the six-hour scheduler.
+- Apply explicit age/count/byte budgets only to historical telemetry, logs, completed task history and exact managed backup names.
+- Protect durable business state, credentials, pending work and arbitrary files from lifecycle deletion.
+- Bound each table's cleanup to 5,000 rows per pass to avoid long SQLite locks and resource spikes on ARM hosts.
+- Use WAL PASSIVE checkpoints and freelist metrics; do not automatically run a blocking live VACUUM.
+- Create SQLite backups with VACUUM INTO and integrity_check; include SHA-256 manifests for WebUI snapshots.
+- Keep per-table retention values fixed in this first release rather than exposing risky runtime-editable deletion rules.
+- Remove runtime JSON/log files from current source tracking and add targeted ignore rules; do not rewrite public Git history in this task.

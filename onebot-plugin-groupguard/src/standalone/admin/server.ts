@@ -1,4 +1,6 @@
 import { renderUxPage, getUxOverview, saveUxFeedback } from './ux_page';
+import { renderStoragePage } from './storage_page';
+import { storageLifecycleService } from '../../services/storage_lifecycle_service';
 import http, { type Server } from 'http';
 import fs from 'fs';
 import path from 'node:path';
@@ -102,7 +104,7 @@ function renderMainPage(): string {
   return renderHomePage()
     .replaceAll('GroupGuard SnowLuma 控制台', '群管系统控制台')
     .replace('用于修改 SnowLuma 独立版群管配置。保存前会自动备份，并刷新运行时配置。', '用于管理机器人群管功能。保存前会自动备份，并立即刷新运行设置。')
-    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="targetFilePushLink" href="/target-file-push.html">定向文件推送</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>')
+    .replace('<button class="tab" data-tab="send">发送与风控</button>', '<button class="tab" data-tab="send">发送与风控</button>\n    <a class="tablink" id="groupFileMirrorLink" href="/group-file-mirror.html">群文件搬运</a>\n    <a class="tablink" id="targetFilePushLink" href="/target-file-push.html">定向文件推送</a>\n    <a class="tablink" id="qunGuanjiaLink" href="/qun-guanjia.html">Q群管家通道</a>\n    <a class="tablink" id="storageLink" href="/storage.html">存储管理</a>')
     .replaceAll('SUB玩法', '娱乐玩法')
     .replaceAll('ELE构建', '构建工具')
     .replace('<option value="free">free</option><option value="pro" selected>pro</option><option value="enterprise">enterprise</option>', '<option value="free">免费版</option><option value="pro" selected>专业版</option><option value="enterprise">企业版</option>');
@@ -163,6 +165,37 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
 
       if (req.method === 'GET' && url.pathname === '/ux.html') {
         send(res, 200, applyWebUiTheme(renderUxPage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/storage.html') {
+        send(res, 200, applyWebUiTheme(renderStoragePage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/storage/overview') {
+        sendJson(res, 200, { ok: true, ...storageLifecycleService.getOverview(options) });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/api/storage/preview') {
+        sendJson(res, 200, { ok: true, ...storageLifecycleService.preview(options) });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/storage/maintenance') {
+        const input = JSON.parse(await readBody(req, 4096) || '{}');
+        const action = String(input.action || '');
+        if (action === 'enable' || action === 'disable') {
+          const enabled = storageLifecycleService.setAutomaticMaintenanceEnabled(action === 'enable');
+          sendJson(res, 200, { ok: true, automaticMaintenanceEnabled: enabled });
+          return;
+        }
+        if (action === 'run') {
+          if (input.confirmed !== true) {
+            sendJson(res, 400, { ok: false, error: 'storage_maintenance_confirmation_required' });
+            return;
+          }
+          sendJson(res, 200, { ok: true, ...(await storageLifecycleService.runNow(options)) });
+          return;
+        }
+        sendJson(res, 400, { ok: false, error: 'invalid_storage_maintenance_action' });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/ux/feedback') {
@@ -495,7 +528,7 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
       }
 
       if (req.method === 'POST' && url.pathname === '/api/backups/snapshot') {
-        sendJson(res, 200, { ok: true, message: '快照已创建。', copied: createSnapshot(options) });
+        sendJson(res, 200, { ok: true, message: '快照已创建。', copied: await createSnapshot(options) });
         return;
       }
 
