@@ -494,11 +494,11 @@ export class StorageAdapter {
     const now = Date.now();
     if (now-this.lastUxPruneAt < 60_000) return;
     this.lastUxPruneAt = now;
-    db.prepare("DELETE FROM ux_query_rollups WHERE (resolution='hour' AND bucket_ms < ?) OR (resolution='day' AND bucket_ms < ?)").run(now - 90*86400000, now - 365*86400000);
-    db.prepare('DELETE FROM ux_query_feedback WHERE created_at < ?').run(now - 90*86400000);
-    db.exec('DELETE FROM ux_query_feedback WHERE rowid IN (SELECT rowid FROM ux_query_feedback ORDER BY created_at DESC LIMIT -1 OFFSET 10000)');
+    db.prepare("DELETE FROM ux_query_rollups WHERE rowid IN (SELECT rowid FROM ux_query_rollups WHERE (resolution='hour' AND bucket_ms < ?) OR (resolution='day' AND bucket_ms < ?) ORDER BY bucket_ms ASC LIMIT 5000)").run(now - 90*86400000, now - 365*86400000);
+    db.prepare('DELETE FROM ux_query_feedback WHERE rowid IN (SELECT rowid FROM ux_query_feedback WHERE created_at < ? ORDER BY created_at ASC LIMIT 5000)').run(now - 90*86400000);
+    db.exec('DELETE FROM ux_query_feedback WHERE rowid IN (SELECT rowid FROM ux_query_feedback ORDER BY created_at ASC LIMIT 5000 OFFSET 10000)');
     // Explicit row ceilings protect disk use even with high command/version cardinality.
-    db.exec('DELETE FROM ux_query_rollups WHERE rowid IN (SELECT rowid FROM ux_query_rollups ORDER BY bucket_ms DESC, rowid DESC LIMIT -1 OFFSET 200000)');
+    db.exec('DELETE FROM ux_query_rollups WHERE rowid IN (SELECT rowid FROM ux_query_rollups ORDER BY bucket_ms ASC, rowid ASC LIMIT 5000 OFFSET 200000)');
   }
   readUxTrend(hours: number): Array<{bucket_ms:number; recognized:number; admitted:number; success:number; unknown:number}> {
     const db = this.assertReady();
@@ -2080,8 +2080,9 @@ export class StorageAdapter {
     const now = Date.now();
     const keep = Math.max(60 * 1000, toNumber(retentionMs, 3 * 24 * 60 * 60 * 1000));
     const cutoff = now - keep;
-    db.prepare(`DELETE FROM self_recall_tasks
-      WHERE status IN ('success', 'failed') AND updated_at < ?`).run(cutoff);
+    db.prepare(`DELETE FROM self_recall_tasks WHERE task_id IN (
+      SELECT task_id FROM self_recall_tasks WHERE status IN ('success', 'failed') AND updated_at < ? ORDER BY updated_at ASC LIMIT 5000
+    )`).run(cutoff);
   }
 
   scheduleRecallTask(input: RecallTaskScheduleInput): void {
@@ -2202,8 +2203,9 @@ export class StorageAdapter {
     const now = Date.now();
     const keep = Math.max(60 * 1000, toNumber(retentionMs, 3 * 24 * 60 * 60 * 1000));
     const cutoff = now - keep;
-    db.prepare(`DELETE FROM recall_tasks
-      WHERE status IN ('success', 'failed') AND updated_at < ?`).run(cutoff);
+    db.prepare(`DELETE FROM recall_tasks WHERE task_id IN (
+      SELECT task_id FROM recall_tasks WHERE status IN ('success', 'failed') AND updated_at < ? ORDER BY updated_at ASC LIMIT 5000
+    )`).run(cutoff);
   }
 
   private countStorageTable(table: string): number {
