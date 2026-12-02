@@ -127,6 +127,9 @@ function backupCandidates(backupDir: string) {
       result.push({ ...item, candidate, reason: expired ? 'age' : overflow ? 'count' : overBudget ? 'bytes' : '' });
     });
   }
+  for (const item of managed.filter(item => item.kind === 'orphan_snapshot' || item.kind === 'incomplete_webui')) {
+    result.push({ ...item, candidate: item.ageDays > 1, reason: item.ageDays > 1 ? 'orphan' : '' });
+  }
   return result.sort((a: any, b: any) => Number(b.mtimeMs) - Number(a.mtimeMs));
 }
 

@@ -2295,7 +2295,6 @@ export class StorageAdapter {
     const gameplayDeleted = this.pruneTimedTable('sub_gameplay_events', 'created_at', 90, 50000);
     const auditDeleted = this.pruneAuditEvents();
     const queueDeleted = this.pruneActionQueueEvents();
-    const uxDb = this.assertReady();
     this.pruneUxQueryRequests(50000, 5000);
     this.lastUxPruneAt = 0;
     this.pruneUxRollupsAndFeedback();
