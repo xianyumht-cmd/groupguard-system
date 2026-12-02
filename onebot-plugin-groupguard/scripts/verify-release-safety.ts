@@ -33,8 +33,12 @@ assert.match(deploy, /-SkipBuild is disabled for production deployment/);
 
 const backup = read('scripts/ops/Backup-SnowLuma.ps1');
 for (const marker of [
-  'test -f config/config.json',
-  'test -d config',
+  'GROUPGUARD_CONFIG_PATH',
+  'config_path=',
+  'test -f "$config_host"',
+  'test ! -L "$config_host"',
+  'GROUPGUARD_DATA_DIR',
+  'GROUPGUARD_BACKUP_DIR',
   'test -d dist',
   'GROUPGUARD_DATA_DIR',
   'GROUPGUARD_BACKUP_DIR',
