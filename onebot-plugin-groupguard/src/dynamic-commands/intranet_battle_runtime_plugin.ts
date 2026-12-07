@@ -1,9 +1,11 @@
-import { queryBusiness, queryRequestId, recordBusinessError } from '../services/query_delivery_observability';
+import { queryRequestId } from '../services/query_delivery_observability';
+import { LOL_QUERY_PROTOCOL, LOL_QUERY_UNAVAILABLE, type GroupGuardQueryRequest } from '../services/groupguard_query_delivery_client';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
+  BATTLE_DELIVERY_MISMATCH,
   normalizeIntranetPreferredOutput,
-  requestIntranetDelivery,
+  requestBattleDelivery,
   type IntranetDeliveryRequestFn,
   type IntranetPreferredOutput
 } from '../services/intranet_query_service';
@@ -34,10 +36,12 @@ const battleContexts = new Map<string, { token: string; expires: number }>();
 const validContextToken = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
 
-function battleContextKey(baseUrl: string, input: UnifiedCommandNormalizedInput, playerId: string): string {
+function battleContextKey(baseUrl: string, input: UnifiedCommandNormalizedInput, battle: BattleQueryInput): string {
   const group = String(input.groupId || '').trim();
   const user = String(input.userId || '').trim();
-  return group && user && playerId ? JSON.stringify([baseUrl, group, user, playerId]) : '';
+  return group && user && battle.playerId
+    ? JSON.stringify([baseUrl, group, user, battle.playerId, battle.region || '', battle.mode || ''])
+    : '';
 }
 
 function getBattleContext(key: string): string | undefined {
@@ -64,19 +68,69 @@ function rememberBattleContext(key: string, token: unknown): void {
   }
 }
 
+const VIEW_ALIASES = {
+  time: ['时间'],
+  list: ['列表', '详细列表', '近期战绩'],
+  ranked: ['排位', '段位'],
+  champions: ['英雄', '英雄池', '常用英雄'],
+  performance: ['表现', '贡献', '数据分析'],
+  modes: ['模式'],
+  help: ['帮助']
+} as const;
+const MODE_ALIASES = {
+  hextech: ['海克斯', '海克斯乱斗'],
+  solo: ['单双排', '单双排位'],
+  flex: ['灵活', '灵活组排'],
+  aram: ['大乱斗', '极地大乱斗'],
+  arena: ['竞技场', '斗魂竞技场']
+} as const;
+const REGION_CODES = {
+  hn1: ['HN1', '艾欧尼亚'],
+  hn10: ['HN10', '黑色玫瑰'],
+  tj100: ['TJ100', '联盟四区'],
+  tj101: ['TJ101', '联盟五区'],
+  nj100: ['NJ100', '联盟一区'],
+  gz100: ['GZ100', '联盟二区'],
+  cq100: ['CQ100', '联盟三区'],
+  bgp2: ['BGP2', '峡谷之巅']
+} as const;
+
+const viewByAlias = new Map<string, keyof typeof VIEW_ALIASES>(Object.entries(VIEW_ALIASES).flatMap(([view, aliases]) =>
+  aliases.map(alias => [alias, view as keyof typeof VIEW_ALIASES] as const)));
+const modeByAlias = new Map<string, keyof typeof MODE_ALIASES>(Object.entries(MODE_ALIASES).flatMap(([mode, aliases]) =>
+  aliases.map(alias => [alias, mode as keyof typeof MODE_ALIASES] as const)));
+const regionByAlias = new Map(Object.values(REGION_CODES).flatMap(([code, label]) =>
+  [[code.toLowerCase(), code], [label, code]] as const));
+const chineseMatchNumbers = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二', '十三', '十四', '十五'];
+const modeFilterViews = new Set(['overview', 'list', 'match', 'champions', 'performance']);
+const contentSuffixes = [
+  VIEW_ALIASES.time[0], VIEW_ALIASES.list[0], '第N场', VIEW_ALIASES.ranked[0],
+  VIEW_ALIASES.champions[0], VIEW_ALIASES.performance[0], VIEW_ALIASES.modes[0]
+];
+const modeSuffixes = Object.values(MODE_ALIASES).map(([primary]) => primary);
+const combination = `${TRIGGER} 示例#12345 ${MODE_ALIASES.hextech[0]} ${VIEW_ALIASES.performance[0]}`;
+const matchTip = '选场：先查同一玩家、同一模式的列表，再输入第N场';
+const overviewLines = [
+  `内容：${contentSuffixes.join(' / ')}`,
+  `模式：${modeSuffixes.join(' / ')}`,
+  `示例：${combination}`,
+  matchTip
+];
+const listLines = [matchTip, '列表有效期为 5 分钟'];
+const helpText = [
+  '战绩查询用法', `${TRIGGER} 玩家ID#TAG [大区] [模式] [内容]`, ...overviewLines
+].join('\n');
+
 export interface BattleQueryInput {
   playerId: string;
-  queryTail: string;
+  view: 'overview' | 'match' | keyof typeof VIEW_ALIASES;
+  region?: string;
+  mode?: keyof typeof MODE_ALIASES;
+  matchIndex?: number;
 }
 
 function textResult(text: string): UnifiedCommandExecutionResult {
-  return {
-    ok: true,
-    response: {
-      type: 'text',
-      text
-    }
-  };
+  return { ok: true, response: { type: 'text', text } };
 }
 
 export function parseBattleQueryInput(value: unknown):
@@ -84,29 +138,50 @@ export function parseBattleQueryInput(value: unknown):
   | { ok: false; reason: string } {
   const raw = String(value || '').trim();
   if (!raw) return { ok: false, reason: '请输入：查战绩张三#12345' };
-  if (raw === '帮助') return { ok: true, value: { playerId: '', queryTail: '帮助' } };
+  if (raw === VIEW_ALIASES.help[0]) return { ok: true, value: { playerId: '', view: 'help' } };
   if (/[\x00-\x1f\x7f]/.test(raw)) return { ok: false, reason: '战绩查询参数格式错误' };
   const firstSpace = raw.search(/\s/);
   const playerRaw = firstSpace < 0 ? raw : raw.slice(0, firstSpace);
-  const queryTail = firstSpace < 0 ? '' : raw.slice(firstSpace).trim();
-  if (queryTail.length > 128) return { ok: false, reason: '战绩查询后缀过长' };
-  const hashIndex = playerRaw.indexOf('#');
-  if (hashIndex <= 0 || hashIndex >= playerRaw.length - 1 || playerRaw.lastIndexOf('#') !== hashIndex) {
+  const tail = firstSpace < 0 ? '' : raw.slice(firstSpace).trim();
+  if (Array.from(tail).length > 128) return { ok: false, reason: '战绩查询后缀过长' };
+  const [gameName, tagLine, extra] = playerRaw.split('#');
+  if (!gameName || !tagLine || extra !== undefined) {
     return { ok: false, reason: '格式错误，示例：查战绩张三#12345' };
   }
-  const gameName = playerRaw.slice(0, hashIndex).trim();
-  const tagLine = playerRaw.slice(hashIndex + 1).trim();
-  if (!gameName || !tagLine) return { ok: false, reason: '格式错误，示例：查战绩张三#12345' };
   if (tagLine.length < 2 || tagLine.length > 12) {
     return { ok: false, reason: '标签长度需在 2-12 个字符之间' };
   }
-  return {
-    ok: true,
-    value: {
-      playerId: `${gameName}#${tagLine}`,
-      queryTail
+
+  const battle: BattleQueryInput = { playerId: playerRaw, view: 'overview' };
+  const tokens = tail ? tail.split(/\s+/u) : [];
+  const region = regionByAlias.get(tokens[0]?.toLowerCase() || '');
+  if (region) {
+    battle.region = region;
+    tokens.shift();
+  }
+  for (const token of tokens) {
+    const mode = modeByAlias.get(token);
+    if (mode) {
+      if (battle.mode) return { ok: false, reason: '只能指定一个游戏模式' };
+      battle.mode = mode;
+      continue;
     }
-  };
+    const number = token.match(/^第([0-9]{1,2}|[一二三四五六七八九十]{1,3})场$/u)?.[1]
+      || (/^[0-9]{1,2}$/.test(token) ? token : '');
+    const view = number ? 'match' : viewByAlias.get(token);
+    if (!view) return { ok: false, reason: '不支持的战绩查询后缀，请使用查战绩 帮助' };
+    if (battle.view !== 'overview') return { ok: false, reason: '只能指定一种战绩查询内容' };
+    if (number) {
+      const index = /^\d+$/.test(number) ? Number(number) : chineseMatchNumbers.indexOf(number) + 1;
+      if (index < 1 || index > 15) return { ok: false, reason: '对局序号必须为1至15' };
+      battle.matchIndex = index;
+    }
+    battle.view = view;
+  }
+  if (battle.mode && !modeFilterViews.has(battle.view)) {
+    return { ok: false, reason: '该查询内容不支持模式组合' };
+  }
+  return { ok: true, value: battle };
 }
 
 export function resolveBattlePreferredOutput(groupId: string): IntranetPreferredOutput {
@@ -119,24 +194,6 @@ export function resolveBattlePreferredOutput(groupId: string): IntranetPreferred
   const profileValue = config?.queryCommandProfiles?.lol_battle?.outputFormat;
   if (profileValue !== undefined && profileValue !== '') return normalizeIntranetPreferredOutput(profileValue);
   return DEFAULT_BATTLE_PREFERRED_OUTPUT;
-}
-
-function requestIdFromContext(
-  input: UnifiedCommandNormalizedInput,
-  context: UnifiedCommandExecutionContext
-): string {
-  const messageId = String((context.event as any).message_id || '').trim();
-  const compact = [
-    'gg',
-    'battle',
-    String(input.groupId || ''),
-    String(input.userId || ''),
-    messageId || Date.now().toString(36)
-  ]
-    .filter(Boolean)
-    .join('-')
-    .replace(/[^A-Za-z0-9_.:-]/g, '_');
-  return compact.slice(0, 128);
 }
 
 function safeErrorTag(error: unknown): string {
@@ -157,39 +214,52 @@ export async function executeBattleIntranetQuery(
   const groupId = String(input.groupId || '').trim();
   if (!groupId || input.messageType !== 'group') return textResult('查战绩仅支持群聊使用。');
 
+  const battle = parsed.value;
+  if (battle.view === 'help') return textResult(helpText);
+
   const config = configStateService.getConfig() as any;
   const baseUrl = String(config?.lolApiBaseUrl || '').trim();
   if (!baseUrl) {
     return textResult('未配置 LOL API Base，请联系机器人主人完成内网服务地址配置。');
   }
 
+  const parameters: GroupGuardQueryRequest['parameters'] = { name: battle.playerId, view: battle.view };
+  if (battle.region) parameters.region = battle.region;
+  if (battle.mode) parameters.mode = battle.mode;
+  const contextKey = battleContextKey(baseUrl, input, battle);
+  if (battle.view === 'match') {
+    const token = getBattleContext(contextKey);
+    if (!token || battle.matchIndex === undefined) return textResult(matchTip);
+    parameters.battle_context = token;
+    parameters.match_index = battle.matchIndex;
+  }
+
+  const preferred = resolveBattlePreferredOutput(groupId);
+  const guidance = battle.view === 'overview' ? overviewLines : battle.view === 'list' ? listLines : undefined;
+  const options = {
+    baseUrl,
+    parameters,
+    preferred,
+    timeoutMs: resolveIntranetQueryTimeoutMs(),
+    requestId: queryRequestId(),
+    requestFn
+  };
   try {
-    const parameters: Record<string, string> = {};
-    if (parsed.value.playerId) parameters.name = parsed.value.playerId;
-    const contextKey = battleContextKey(baseUrl, input, parsed.value.playerId);
-    if (parsed.value.queryTail) {
-      parameters.query_tail = parsed.value.queryTail;
-      const token = getBattleContext(contextKey);
-      if (token) parameters.battle_context = token;
-    }
-    const { envelope, plan } = await requestIntranetDelivery({
-      baseUrl,
-      feature: 'battle',
-      parameters,
-      preferred: resolveBattlePreferredOutput(groupId),
-      timeoutMs: resolveIntranetQueryTimeoutMs(),
-      requestId: queryRequestId(),
-      ...(requestFn ? { requestFn } : {})
+    const { envelope, plan } = await requestBattleDelivery({
+      ...options,
+      ...(guidance && (preferred === 'image' || preferred === 'auto')
+        ? { annotations: { lines: guidance } }
+        : {})
     });
-    // A pre-BDU API can ignore unknown parameters and return an ordinary
-    // battle result. Never deliver that result as an expanded query.
-    if (parsed.value.queryTail && envelope.ok && envelope.meta.battle_query_version !== 1) {
-      queryBusiness(false);
-      recordBusinessError('invalid_response');
-      return textResult('战绩查询接口尚未支持扩展参数，请先更新接口服务。');
-    }
-    if (envelope.ok && envelope.meta.battle_query_version === 1 && envelope.meta.view === 'list') {
+    if (envelope.ok && battle.view === 'list') {
       rememberBattleContext(contextKey, envelope.meta.battle_context);
+    }
+    if (envelope.ok && envelope.protocol === LOL_QUERY_PROTOCOL && guidance) {
+      const tip = { type: 'text' as const, data: { text: guidance.join('\n') } };
+      if (plan.kind === 'forward' && plan.nodes.length < 32) plan.nodes.push({ segments: [tip] });
+      if (plan.kind === 'segments' && plan.segments.every(segment => segment.type === 'text')) {
+        plan.segments.push(tip);
+      }
     }
     return buildIntranetStructuredResult(
       plan,
@@ -199,6 +269,12 @@ export async function executeBattleIntranetQuery(
       '查战绩结果已生成。'
     );
   } catch (error) {
+    if (error instanceof Error && error.message === LOL_QUERY_UNAVAILABLE) {
+      return textResult('战绩查询接口尚未支持扩展参数，请先更新接口服务。');
+    }
+    if (error instanceof Error && error.message === BATTLE_DELIVERY_MISMATCH) {
+      return textResult('战绩查询接口返回了不匹配的结果，请稍后再试。');
+    }
     loggingStateService.warn(`[IntranetQuery] battle request failed: ${safeErrorTag(error)}`);
     return textResult(FALLBACK_TEXT);
   }
@@ -232,7 +308,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       },
       parameterSchema: {
         required: [],
-        optional: ['name', 'query_tail', 'battle_context']
+        optional: ['name', 'region', 'view', 'mode', 'match_index', 'battle_context']
       },
       provider: {
         type: 'plugin',
@@ -256,7 +332,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       source: 'plugin',
       inputSchema: {
         required: [],
-        optional: ['name', 'query_tail', 'battle_context']
+        optional: ['name', 'region', 'view', 'mode', 'match_index', 'battle_context']
       },
       outputSchema: {
         supported: ['structured', 'text'],

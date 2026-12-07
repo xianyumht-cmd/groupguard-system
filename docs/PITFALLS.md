@@ -260,3 +260,10 @@ A writable cwd did not prove it was the running application root. A manifest tha
 - Remove guarded updater-owned staging directories on every failure path.
 - Keep rollback only until the new worker reports the exact target commit, then clean it through an owned-path guard.
 - Verify token forwarding, archive validation, managed entry, completion and rollback with behavior tests, not only source strings.
+
+## SBC — diagnostics must follow the runtime query boundary
+
+A raw WebUI test can report different results from a chat command and can
+send the user input to a provider the runtime would never call. Diagnostics
+for service-managed features use the same intranet delivery client and
+display validated final output and stable error codes.

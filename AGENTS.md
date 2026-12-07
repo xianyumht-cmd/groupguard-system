@@ -135,3 +135,11 @@ A task is **not fully closed** if repository knowledge is materially stale after
 - If existing knowledge conflicts with reality, correct or mark it superseded as part of the current task instead of silently working around it.
 
 The goal is that a future ChatGPT/Codex session can enter the repository, read the canonical files, inspect live repository state, and continue safely **without relying on the user to remember previous instructions or retell project history**.
+
+## 10. Service Boundary & Contract Governance (SBC)
+
+- Classify changes as application interaction, interface contract, business implementation, presentation rendering, or infrastructure and operations before choosing a repository.
+- GroupGuard owns command syntax, aliases and help, permission, feature switches, cooldown, interaction context, output preference, envelope and integrity verification, OneBot conversion and delivery.
+- GroupGuard sends business parameters to lolapisevers. Avoid upstream requests, credentials, provider-specific parsing, business computations, rendering and business storage in active GroupGuard query or diagnostic paths.
+- Consumer guidance may be passed as bounded plain text to a rendering capability. Keep player-list contexts in bounded application memory and scope them to the requester and query.
+- For a wire contract change, verify both repositories and mixed-version behavior before the coordinated service-first rollout. Advanced queries require an acknowledgement of the requested view and mode.

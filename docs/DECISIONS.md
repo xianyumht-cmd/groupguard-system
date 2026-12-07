@@ -333,3 +333,11 @@ acknowledgement before delivering extended success, and retain text/image
 dispatch and configuration precedence. Future server-only views require no
 new plugin command registration. No private player query disclosure is a
 supported product goal.
+
+## 2026-12-07 — SBC command interpretation and diagnostics
+
+GroupGuard owns battle aliases, help and image guidance. Typed intent uses
+lol-query.v1. Only route absence permits an ordinary overview to use legacy
+delivery. Expanded requests require an explicit compatible view and mode.
+GroupGuard WebUI diagnostics consume verified delivery for shared LoL and
+risk features. The existing ELE build service retains its dedicated adapter.

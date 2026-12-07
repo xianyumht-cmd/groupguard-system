@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 
 export const GROUPGUARD_QUERY_DELIVERY_PROTOCOL = 'groupguard-query-delivery.v1' as const;
 export const GROUPGUARD_QUERY_DELIVERY_PATH = '/api/v1/groupguard/query' as const;
+export const LOL_QUERY_PROTOCOL = 'lol-query.v1' as const;
+const LOL_QUERY_PATH = '/api/v1/query';
+export const LOL_QUERY_UNAVAILABLE = 'lol_query_protocol_unavailable';
+
+type QueryDeliveryProtocol = typeof GROUPGUARD_QUERY_DELIVERY_PROTOCOL | typeof LOL_QUERY_PROTOCOL;
 
 const MAX_RESPONSE_CHARS = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -29,7 +34,9 @@ export type GroupGuardQueryFeature =
 
 export interface GroupGuardQueryRequest {
   feature: GroupGuardQueryFeature;
-  parameters: Record<string, string>;
+  parameters: Record<string, string | number>;
+  protocol?: typeof LOL_QUERY_PROTOCOL;
+  annotations?: { lines: readonly string[] };
   preferred?: 'auto' | 'text' | 'image' | 'forward';
   capabilities?: {
     text?: boolean;
@@ -67,7 +74,7 @@ export interface DeliveryForwardSegment {
 export type DeliverySegment = DeliveryTextSegment | DeliveryImageSegment | DeliveryForwardSegment;
 
 export interface GroupGuardQueryDeliveryEnvelope {
-  protocol: typeof GROUPGUARD_QUERY_DELIVERY_PROTOCOL;
+  protocol: QueryDeliveryProtocol;
   ok: boolean;
   feature: string;
   request_id: string;
@@ -218,10 +225,13 @@ function parseDeliverySegment(value: unknown, index: number): DeliverySegment {
   throw new Error(`delivery_segment_${index}_type_invalid`);
 }
 
-export function parseGroupGuardQueryDelivery(value: unknown): GroupGuardQueryDeliveryEnvelope {
+export function parseGroupGuardQueryDelivery(
+  value: unknown,
+  protocol: QueryDeliveryProtocol = GROUPGUARD_QUERY_DELIVERY_PROTOCOL
+): GroupGuardQueryDeliveryEnvelope {
   if (!isRecord(value)) throw new Error('delivery_envelope_invalid');
   assertExactKeys(value, DELIVERY_KEYS, 'delivery_envelope');
-  if (value.protocol !== GROUPGUARD_QUERY_DELIVERY_PROTOCOL) throw new Error('delivery_protocol_unsupported');
+  if (value.protocol !== protocol) throw new Error('delivery_protocol_unsupported');
   const ok = requiredBoolean(value.ok, 'delivery_ok');
   const feature = requiredString(value.feature, 'delivery_feature', 96);
   const requestId = requiredString(value.request_id, 'delivery_request_id', 128);
@@ -261,7 +271,7 @@ export function parseGroupGuardQueryDelivery(value: unknown): GroupGuardQueryDel
   if (!ok && error === null) throw new Error('delivery_failure_missing_error');
   if (!isRecord(value.meta)) throw new Error('delivery_meta_invalid');
   return {
-    protocol: GROUPGUARD_QUERY_DELIVERY_PROTOCOL,
+    protocol,
     ok,
     feature,
     request_id: requestId,
@@ -333,7 +343,7 @@ export function isIntranetHostname(hostname: string): boolean {
   return false;
 }
 
-export function resolveGroupGuardQueryEndpoint(baseUrl: string): string {
+export function resolveGroupGuardQueryEndpoint(baseUrl: string, protocol?: QueryDeliveryProtocol): string {
   let parsed: URL;
   try {
     parsed = new URL(String(baseUrl || '').trim());
@@ -345,7 +355,8 @@ export function resolveGroupGuardQueryEndpoint(baseUrl: string): string {
   if (parsed.search || parsed.hash) throw new Error('lol_api_base_query_forbidden');
   if (parsed.pathname && parsed.pathname !== '/') throw new Error('lol_api_base_path_forbidden');
   if (!isIntranetHostname(parsed.hostname)) throw new Error('lol_api_base_must_be_intranet');
-  return `${parsed.origin}${GROUPGUARD_QUERY_DELIVERY_PATH}`;
+  const endpoint = protocol === LOL_QUERY_PROTOCOL ? LOL_QUERY_PATH : GROUPGUARD_QUERY_DELIVERY_PATH;
+  return `${parsed.origin}${endpoint}`;
 }
 
 async function readResponseTextBounded(response: Response, maxBytes: number): Promise<string> {
@@ -381,7 +392,7 @@ export async function requestGroupGuardQueryDelivery(
     maxResponseChars?: number;
   } = {}
 ): Promise<GroupGuardQueryDeliveryEnvelope> {
-  const endpoint = resolveGroupGuardQueryEndpoint(baseUrl);
+  const endpoint = resolveGroupGuardQueryEndpoint(baseUrl, payload.protocol);
   const fetchFn = options.fetchFn || globalThis.fetch;
   const timeoutMs = Math.max(1_000, Math.min(Number(options.timeoutMs || 20_000), 120_000));
   const maxResponseChars = Math.max(1_024, Math.min(Number(options.maxResponseChars || MAX_RESPONSE_CHARS), MAX_RESPONSE_CHARS));
@@ -390,6 +401,7 @@ export async function requestGroupGuardQueryDelivery(
   try {
     const response = await fetchFn(endpoint, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         accept: 'application/json',
         'content-type': 'application/json'
@@ -397,6 +409,10 @@ export async function requestGroupGuardQueryDelivery(
       body: JSON.stringify(payload),
       signal: controller.signal
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new Error(`delivery_redirect_http_${response.status}`);
+    }
     const declaredLength = Number(response.headers.get('content-length') || 0);
     if (Number.isFinite(declaredLength) && declaredLength > maxResponseChars) {
       await response.body?.cancel();
@@ -409,7 +425,12 @@ export async function requestGroupGuardQueryDelivery(
     } catch {
       throw new Error(`delivery_response_invalid_json_http_${response.status}`);
     }
-    const envelope = parseGroupGuardQueryDelivery(decoded);
+    if (payload.protocol === LOL_QUERY_PROTOCOL && isRecord(decoded)
+        && ((response.status === 404 && decoded.detail === 'Not Found')
+          || (response.status === 405 && decoded.detail === 'Method Not Allowed'))) {
+      throw new Error(LOL_QUERY_UNAVAILABLE);
+    }
+    const envelope = parseGroupGuardQueryDelivery(decoded, payload.protocol);
     if (!response.ok && envelope.ok) throw new Error(`delivery_http_status_conflict_${response.status}`);
     return envelope;
   } catch (error: unknown) {

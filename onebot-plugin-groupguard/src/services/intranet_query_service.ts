@@ -1,5 +1,7 @@
 import { addQueryStage, queryApiStarted, queryBusiness, queryClock, queryRequestId, currentQueryTrace, recordApiCorrelation, markQueryTime, recordQueryApiMeta, recordBusinessError } from './query_delivery_observability';
 import {
+  LOL_QUERY_PROTOCOL,
+  LOL_QUERY_UNAVAILABLE,
   requestGroupGuardQueryDelivery,
   toOneBotDeliveryPlan,
   type GroupGuardQueryDeliveryEnvelope,
@@ -26,7 +28,9 @@ export type IntranetReportRequestFn = typeof requestGroupGuardReportDelivery;
 export interface IntranetDeliveryRequestOptions {
   baseUrl: string;
   feature: IntranetQueryFeature;
-  parameters: Record<string, string>;
+  parameters: GroupGuardQueryRequest['parameters'];
+  protocol?: GroupGuardQueryRequest['protocol'];
+  annotations?: GroupGuardQueryRequest['annotations'];
   preferred?: IntranetPreferredOutput;
   timeoutMs?: number;
   requestId?: string;
@@ -56,7 +60,7 @@ export function normalizeIntranetPreferredOutput(value: unknown): IntranetPrefer
   return 'auto';
 }
 
-function normalizeParameters(parameters: Record<string, string>): Record<string, string> {
+function normalizeParameters(parameters: GroupGuardQueryRequest['parameters']): Record<string, string> {
   return Object.fromEntries(
     Object.entries(parameters || {})
       .map(([key, value]) => [String(key || '').trim(), String(value || '').trim()])
@@ -69,7 +73,9 @@ export async function requestIntranetDelivery(
 ): Promise<IntranetDeliveryRequestResult> {
   const feature = String(options.feature || '').trim() as IntranetQueryFeature;
   if (!feature) throw new Error('delivery_feature_required');
-  const parameters = normalizeParameters(options.parameters);
+  const parameters = options.protocol
+    ? options.parameters
+    : normalizeParameters(options.parameters);
   if (!Object.keys(parameters).length) throw new Error('delivery_parameters_required');
   const requestFn = options.requestFn || requestGroupGuardQueryDelivery;
   const started = queryApiStarted();
@@ -80,6 +86,8 @@ export async function requestIntranetDelivery(
       feature,
       parameters,
       preferred: options.preferred || 'auto',
+      ...(options.protocol ? { protocol: options.protocol } : {}),
+      ...(options.annotations ? { annotations: options.annotations } : {}),
       capabilities: {
         text: true,
         image: true,
@@ -100,6 +108,41 @@ export async function requestIntranetDelivery(
     return { envelope, plan };
   } catch (error) { queryBusiness(false); throw error; }
   finally { addQueryStage('payload', payloadStarted); }
+}
+
+export const BATTLE_DELIVERY_MISMATCH = 'battle_delivery_mismatch';
+
+export async function requestBattleDelivery(
+  options: Omit<IntranetDeliveryRequestOptions, 'feature' | 'protocol'>
+): Promise<IntranetDeliveryRequestResult> {
+  const { name, region, view, mode } = options.parameters;
+  const isOrdinary = view === 'overview' && !mode;
+  const result = await requestIntranetDelivery({
+    ...options, feature: 'battle', protocol: LOL_QUERY_PROTOCOL
+  }).catch(error => {
+    if (!(error instanceof Error) || error.message !== LOL_QUERY_UNAVAILABLE || !isOrdinary) throw error;
+    // A missing route has no business effects. Only the ordinary overview
+    // has an equivalent request on a pre-SBC service.
+    return requestIntranetDelivery({
+      ...options, feature: 'battle', annotations: undefined,
+      parameters: region ? { name, region } : { name }
+    });
+  });
+  const { envelope } = result;
+  if (envelope.ok) {
+    if (envelope.protocol === LOL_QUERY_PROTOCOL) {
+      if (envelope.meta.view !== view || (envelope.meta.mode || '') !== (mode || '')) {
+        queryBusiness(false);
+        recordBusinessError('invalid_response');
+        throw new Error(BATTLE_DELIVERY_MISMATCH);
+      }
+    } else if (!isOrdinary) {
+      queryBusiness(false);
+      recordBusinessError('invalid_response');
+      throw new Error(LOL_QUERY_UNAVAILABLE);
+    }
+  }
+  return result;
 }
 
 export async function requestIntranetReportDelivery(
