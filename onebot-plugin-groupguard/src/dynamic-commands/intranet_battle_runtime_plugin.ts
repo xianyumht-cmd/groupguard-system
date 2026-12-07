@@ -1,4 +1,4 @@
-import { queryRequestId } from '../services/query_delivery_observability';
+import { queryBusiness, queryRequestId, recordBusinessError } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -27,7 +27,7 @@ const DEFAULT_BATTLE_PREFERRED_OUTPUT: IntranetPreferredOutput = 'image';
 
 export interface BattleQueryInput {
   playerId: string;
-  region: string;
+  queryTail: string;
 }
 
 function textResult(text: string): UnifiedCommandExecutionResult {
@@ -45,8 +45,12 @@ export function parseBattleQueryInput(value: unknown):
   | { ok: false; reason: string } {
   const raw = String(value || '').trim();
   if (!raw) return { ok: false, reason: '请输入：查战绩张三#12345' };
-  const parts = raw.split(/\s+/).filter(Boolean);
-  const playerRaw = String(parts[0] || '').replace(/\s+/g, '');
+  if (raw === '帮助') return { ok: true, value: { playerId: '', queryTail: '帮助' } };
+  if (/[\x00-\x1f\x7f]/.test(raw)) return { ok: false, reason: '战绩查询参数格式错误' };
+  const firstSpace = raw.search(/\s/);
+  const playerRaw = firstSpace < 0 ? raw : raw.slice(0, firstSpace);
+  const queryTail = firstSpace < 0 ? '' : raw.slice(firstSpace).trim();
+  if (queryTail.length > 128) return { ok: false, reason: '战绩查询后缀过长' };
   const hashIndex = playerRaw.indexOf('#');
   if (hashIndex <= 0 || hashIndex >= playerRaw.length - 1) {
     return { ok: false, reason: '格式错误，示例：查战绩张三#12345' };
@@ -57,12 +61,11 @@ export function parseBattleQueryInput(value: unknown):
   if (tagLine.length < 2 || tagLine.length > 12) {
     return { ok: false, reason: '标签长度需在 2-12 个字符之间' };
   }
-  const region = parts.slice(1).join('').trim();
   return {
     ok: true,
     value: {
       playerId: `${gameName}#${tagLine}`,
-      region
+      queryTail
     }
   };
 }
@@ -122,9 +125,10 @@ export async function executeBattleIntranetQuery(
   }
 
   try {
-    const parameters: Record<string, string> = { name: parsed.value.playerId };
-    if (parsed.value.region) parameters.region = parsed.value.region;
-    const { plan } = await requestIntranetDelivery({
+    const parameters: Record<string, string> = {};
+    if (parsed.value.playerId) parameters.name = parsed.value.playerId;
+    if (parsed.value.queryTail) parameters.query_tail = parsed.value.queryTail;
+    const { envelope, plan } = await requestIntranetDelivery({
       baseUrl,
       feature: 'battle',
       parameters,
@@ -133,6 +137,13 @@ export async function executeBattleIntranetQuery(
       requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
+    // A pre-BDU API can ignore unknown parameters and return an ordinary
+    // battle result. Never deliver that result as an expanded query.
+    if (parsed.value.queryTail && envelope.ok && envelope.meta.battle_query_version !== 1) {
+      queryBusiness(false);
+      recordBusinessError('invalid_response');
+      return textResult('战绩查询接口尚未支持扩展参数，请先更新接口服务。');
+    }
     return buildIntranetStructuredResult(
       plan,
       groupId,
@@ -174,7 +185,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       },
       parameterSchema: {
         required: [],
-        optional: ['name', 'region']
+        optional: ['name', 'query_tail']
       },
       provider: {
         type: 'plugin',
@@ -198,7 +209,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       source: 'plugin',
       inputSchema: {
         required: [],
-        optional: ['name', 'region']
+        optional: ['name', 'query_tail']
       },
       outputSchema: {
         supported: ['structured', 'text'],

@@ -1,5 +1,17 @@
 # GroupGuard Project State
 
+## BDU — 2026-12-07, active development (Issue #101)
+
+The candidate preserves the raw battle command tail as `query_tail` rather
+than concatenating it into a region. Tail requests require an explicit
+`meta.battle_query_version=1` acknowledgement on a successful response;
+otherwise a legacy API result is not delivered. Ordinary no-tail queries
+retain their existing request shape. Existing group/profile delivery
+preferences and the shared delivery envelope remain unchanged.
+This is a draft checkpoint, not an accepted self-update artifact. Complete
+backend BDU implementation, coordinated rollout and exact-head CI remain
+required (lolapisevers #131 / PR #132).
+
 Updated: 2026-12-02
 
 ## GG-UX-001 (2026-12-02) — release candidate, PR #99

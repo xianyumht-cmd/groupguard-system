@@ -28,6 +28,7 @@ async function loadTextEnvelope() {
       source: 'live',
       stale: false,
       count: 1,
+      battle_query_version: 1,
       player: {
         name: '测试玩家#12345',
         region: '艾欧尼亚',
@@ -47,14 +48,21 @@ assert.equal(INTERACTION_PREFIXES.includes('查战绩'), false, 'legacy interact
 
 assert.deepEqual(parseBattleQueryInput('张三#12345'), {
   ok: true,
-  value: { playerId: '张三#12345', region: '' }
+  value: { playerId: '张三#12345', queryTail: '' }
 });
 assert.deepEqual(parseBattleQueryInput('张三#12345 艾欧尼亚'), {
   ok: true,
-  value: { playerId: '张三#12345', region: '艾欧尼亚' }
+  value: { playerId: '张三#12345', queryTail: '艾欧尼亚' }
 });
 assert.equal(parseBattleQueryInput('张三').ok, false);
 assert.equal(parseBattleQueryInput('张三#1').ok, false);
+assert.deepEqual(parseBattleQueryInput('张三#12345 海克斯 表现'), {
+  ok: true, value: { playerId: '张三#12345', queryTail: '海克斯 表现' }
+});
+assert.deepEqual(parseBattleQueryInput('帮助'), {
+  ok: true, value: { playerId: '', queryTail: '帮助' }
+});
+assert.equal(parseBattleQueryInput('张三#12345 ' + 'x'.repeat(129)).ok, false);
 
 const envelope = await loadTextEnvelope();
 const originalConfig = structuredClone(configStateService.getConfig() as any);
@@ -204,7 +212,7 @@ try {
   assert.equal(capturedPayload.feature, 'battle');
   assert.deepEqual(capturedPayload.parameters, {
     name: '张三#12345',
-    region: '艾欧尼亚'
+    query_tail: '艾欧尼亚'
   });
   assert.equal(capturedPayload.preferred, 'text');
   assert.equal(capturedPayload.capabilities.text, true);
@@ -220,6 +228,35 @@ try {
     assert.equal(deliveries[0].applyTemplate, false);
   }
 
+  const expanded = await executeBattleIntranetQuery(
+    { ...input, rawArgument: '张三#12345 海克斯 表现' },
+    context,
+    (async (_baseUrl: string, payload: any) => {
+      assert.deepEqual(payload.parameters, { name: '张三#12345', query_tail: '海克斯 表现' });
+      return envelope;
+    }) as any
+  );
+  assert.equal(expanded.ok, true);
+  if (expanded.ok) assert.equal(expanded.response.type, 'structured');
+
+  const legacy = await executeBattleIntranetQuery(
+    { ...input, rawArgument: '张三#12345 第3场' },
+    context,
+    (async () => ({ ...envelope, meta: {} })) as any
+  );
+  assert.equal(legacy.ok, true);
+  if (legacy.ok) {
+    assert.equal(legacy.response.type, 'text');
+    assert.match((legacy.response as any).text, /尚未支持扩展参数/);
+  }
+
+  await executeBattleIntranetQuery(
+    { ...input, rawArgument: '帮助' }, context,
+    (async (_baseUrl: string, payload: any) => {
+      assert.deepEqual(payload.parameters, { query_tail: '帮助' });
+      return envelope;
+    }) as any
+  );
   let failedRequestCount = 0;
   const failed = await executeBattleIntranetQuery(
     input,
