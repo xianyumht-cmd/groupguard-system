@@ -257,6 +257,34 @@ try {
       return envelope;
     }) as any
   );
+  const listToken = 'A'.repeat(32);
+  await executeBattleIntranetQuery(
+    { ...input, rawArgument: '张三#12345 列表' }, context,
+    (async () => ({ ...envelope, meta: { ...envelope.meta, view: 'list', battle_context: listToken } })) as any
+  );
+  await executeBattleIntranetQuery(
+    { ...input, rawArgument: '张三#12345 第3场' }, context,
+    (async (_baseUrl: string, payload: any) => {
+      assert.equal(payload.parameters.battle_context, listToken);
+      assert.equal(payload.parameters.query_tail, '第3场');
+      return envelope;
+    }) as any
+  );
+  for (const other of [
+    { ...input, userId: '22222' },
+    { ...input, groupId: '22222' },
+    { ...input, rawArgument: '其他#12345 第3场' }
+  ]) {
+    await executeBattleIntranetQuery(
+      { ...other, rawArgument: other.rawArgument.includes('第3场') ? other.rawArgument : '张三#12345 第3场' },
+      context,
+      (async (_baseUrl: string, payload: any) => {
+        assert.equal(payload.parameters.battle_context, undefined);
+        return envelope;
+      }) as any
+    );
+  }
+
   let failedRequestCount = 0;
   const failed = await executeBattleIntranetQuery(
     input,

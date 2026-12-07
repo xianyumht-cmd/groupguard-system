@@ -2,14 +2,17 @@
 
 ## BDU — 2026-12-07, active development (Issue #101)
 
-The candidate preserves the raw battle command tail as `query_tail` rather
-than concatenating it into a region. Tail requests require an explicit
-`meta.battle_query_version=1` acknowledgement on a successful response;
-otherwise a legacy API result is not delivered. Ordinary no-tail queries
-retain their existing request shape. Existing group/profile delivery
+The first candidate (8409f5a14a33) passed GroupGuard CI and Build. The
+candidate preserves the raw battle command tail as `query_tail` rather than
+concatenating it into a region. Tail requests require an explicit
+`meta.battle_query_version=1` acknowledgement on successful responses.
+It also forwards opaque five-minute battle-list context tokens, scoped in
+bounded memory by backend, group, requester and player; no QQ identity is
+sent to the battle service and no tokens are persisted. Ordinary no-tail
+queries keep their existing request shape. Existing group/profile delivery
 preferences and the shared delivery envelope remain unchanged.
-This is a draft checkpoint, not an accepted self-update artifact. Complete
-backend BDU implementation, coordinated rollout and exact-head CI remain
+This is a draft checkpoint, not an accepted self-update artifact.
+Complete backend acceptance, coordinated rollout and exact-head CI remain
 required (lolapisevers #131 / PR #132).
 
 Updated: 2026-12-02
