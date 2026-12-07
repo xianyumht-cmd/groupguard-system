@@ -112,3 +112,15 @@ npm run verify:groupguard-delivery-contract
 - 未配置内网 API 时的封号公网迁移回退。
 
 这些必须在后续 `GG-CLIENT-001`、`GG-SHARD-001`、`GG-LOL-UNIFY-001` 和 `GG-GATE-001` 中依次删除或收口。服务端必须先部署并完成旧插件兼容验收。
+
+
+## BDU extension
+
+The request parameters remain a string map. For battle, optional
+`query_tail` and `battle_context` are server-owned extension inputs.
+Successful tail responses must include `meta.battle_query_version=1`;
+list responses may include a 32-character opaque URL-safe token. The plugin
+does not change envelope keys, image limits or SHA-256 checks. It retains
+tokens for five minutes in a bounded requester/group/backend/player scope.
+Time and help are served as ordinary text segments; other views use the
+existing delivery plan. No fallback to public/direct upstream queries.

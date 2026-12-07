@@ -322,3 +322,14 @@ The name had been hardcoded in the plugin trigger, dispatcher prefix list, legac
 - `海符榜 亚索` and `海斗 亚索` both work; only the canonical name appears in replies, logs, and the admin tester.
 - Dated audit/plan documents under `docs/audits`, `docs/plans`, and `docs/contracts` keep the historical name on purpose; they record past runs, not current commands.
 - Removing the alias later is a one-line change to `ARAM_COMMAND_LEGACY_NAMES` plus the verifier expectations.
+
+
+## 2026-12-07 — Centralize battle semantics at the API
+
+The BDU consumer uses the existing delivery v1 protocol and permission gates.
+Do not encode business suffix semantics or player statistics in the plugin.
+Pass bounded command tails and opaque list tokens, require server
+acknowledgement before delivering extended success, and retain text/image
+dispatch and configuration precedence. Future server-only views require no
+new plugin command registration. No private player query disclosure is a
+supported product goal.

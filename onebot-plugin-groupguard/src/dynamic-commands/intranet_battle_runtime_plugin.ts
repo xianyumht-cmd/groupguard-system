@@ -1,4 +1,4 @@
-import { queryRequestId } from '../services/query_delivery_observability';
+import { queryBusiness, queryRequestId, recordBusinessError } from '../services/query_delivery_observability';
 import { configStateService } from '../core/state-services/config_state_service';
 import { loggingStateService } from '../core/state-services/logging_state_service';
 import {
@@ -25,9 +25,48 @@ const PRIORITY = 90;
 const FALLBACK_TEXT = '内网查询服务暂时不可用，请稍后再试。';
 const DEFAULT_BATTLE_PREFERRED_OUTPUT: IntranetPreferredOutput = 'image';
 
+// The service owns list order and returns an opaque bearer context. Keep it
+// in memory, scoped to this exact requester, group, backend and player.
+// Never forward QQ identities to the battle service or persist the token.
+const BATTLE_CONTEXT_LIMIT = 1024;
+const BATTLE_CONTEXT_TTL_MS = 5 * 60_000;
+const battleContexts = new Map<string, { token: string; expires: number }>();
+const validContextToken = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
+
+function battleContextKey(baseUrl: string, input: UnifiedCommandNormalizedInput, playerId: string): string {
+  const group = String(input.groupId || '').trim();
+  const user = String(input.userId || '').trim();
+  return group && user && playerId ? JSON.stringify([baseUrl, group, user, playerId]) : '';
+}
+
+function getBattleContext(key: string): string | undefined {
+  if (!key) return undefined;
+  const entry = battleContexts.get(key);
+  if (!entry) return undefined;
+  if (entry.expires <= performance.now()) {
+    battleContexts.delete(key);
+    return undefined;
+  }
+  return entry.token;
+}
+
+function rememberBattleContext(key: string, token: unknown): void {
+  if (!key || !validContextToken(token)) return;
+  const now = performance.now();
+  for (const [k, entry] of battleContexts) if (entry.expires <= now) battleContexts.delete(k);
+  battleContexts.delete(key);
+  battleContexts.set(key, { token, expires: now + BATTLE_CONTEXT_TTL_MS });
+  while (battleContexts.size > BATTLE_CONTEXT_LIMIT) {
+    const first = battleContexts.keys().next().value;
+    if (first === undefined) break;
+    battleContexts.delete(first);
+  }
+}
+
 export interface BattleQueryInput {
   playerId: string;
-  region: string;
+  queryTail: string;
 }
 
 function textResult(text: string): UnifiedCommandExecutionResult {
@@ -45,10 +84,14 @@ export function parseBattleQueryInput(value: unknown):
   | { ok: false; reason: string } {
   const raw = String(value || '').trim();
   if (!raw) return { ok: false, reason: '请输入：查战绩张三#12345' };
-  const parts = raw.split(/\s+/).filter(Boolean);
-  const playerRaw = String(parts[0] || '').replace(/\s+/g, '');
+  if (raw === '帮助') return { ok: true, value: { playerId: '', queryTail: '帮助' } };
+  if (/[\x00-\x1f\x7f]/.test(raw)) return { ok: false, reason: '战绩查询参数格式错误' };
+  const firstSpace = raw.search(/\s/);
+  const playerRaw = firstSpace < 0 ? raw : raw.slice(0, firstSpace);
+  const queryTail = firstSpace < 0 ? '' : raw.slice(firstSpace).trim();
+  if (queryTail.length > 128) return { ok: false, reason: '战绩查询后缀过长' };
   const hashIndex = playerRaw.indexOf('#');
-  if (hashIndex <= 0 || hashIndex >= playerRaw.length - 1) {
+  if (hashIndex <= 0 || hashIndex >= playerRaw.length - 1 || playerRaw.lastIndexOf('#') !== hashIndex) {
     return { ok: false, reason: '格式错误，示例：查战绩张三#12345' };
   }
   const gameName = playerRaw.slice(0, hashIndex).trim();
@@ -57,12 +100,11 @@ export function parseBattleQueryInput(value: unknown):
   if (tagLine.length < 2 || tagLine.length > 12) {
     return { ok: false, reason: '标签长度需在 2-12 个字符之间' };
   }
-  const region = parts.slice(1).join('').trim();
   return {
     ok: true,
     value: {
       playerId: `${gameName}#${tagLine}`,
-      region
+      queryTail
     }
   };
 }
@@ -122,9 +164,15 @@ export async function executeBattleIntranetQuery(
   }
 
   try {
-    const parameters: Record<string, string> = { name: parsed.value.playerId };
-    if (parsed.value.region) parameters.region = parsed.value.region;
-    const { plan } = await requestIntranetDelivery({
+    const parameters: Record<string, string> = {};
+    if (parsed.value.playerId) parameters.name = parsed.value.playerId;
+    const contextKey = battleContextKey(baseUrl, input, parsed.value.playerId);
+    if (parsed.value.queryTail) {
+      parameters.query_tail = parsed.value.queryTail;
+      const token = getBattleContext(contextKey);
+      if (token) parameters.battle_context = token;
+    }
+    const { envelope, plan } = await requestIntranetDelivery({
       baseUrl,
       feature: 'battle',
       parameters,
@@ -133,6 +181,16 @@ export async function executeBattleIntranetQuery(
       requestId: queryRequestId(),
       ...(requestFn ? { requestFn } : {})
     });
+    // A pre-BDU API can ignore unknown parameters and return an ordinary
+    // battle result. Never deliver that result as an expanded query.
+    if (parsed.value.queryTail && envelope.ok && envelope.meta.battle_query_version !== 1) {
+      queryBusiness(false);
+      recordBusinessError('invalid_response');
+      return textResult('战绩查询接口尚未支持扩展参数，请先更新接口服务。');
+    }
+    if (envelope.ok && envelope.meta.battle_query_version === 1 && envelope.meta.view === 'list') {
+      rememberBattleContext(contextKey, envelope.meta.battle_context);
+    }
     return buildIntranetStructuredResult(
       plan,
       groupId,
@@ -174,7 +232,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       },
       parameterSchema: {
         required: [],
-        optional: ['name', 'region']
+        optional: ['name', 'query_tail', 'battle_context']
       },
       provider: {
         type: 'plugin',
@@ -198,7 +256,7 @@ export function createBattleIntranetCommandPlugin(): CommandPlugin {
       source: 'plugin',
       inputSchema: {
         required: [],
-        optional: ['name', 'region']
+        optional: ['name', 'query_tail', 'battle_context']
       },
       outputSchema: {
         supported: ['structured', 'text'],
