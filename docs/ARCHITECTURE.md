@@ -211,3 +211,18 @@ WebUI authenticated confirmation
 ```
 
 The supervisor intentionally stays in the old process image while `dist` is replaced, so it can restore the previous files even when the newly written worker cannot start. The updater is enabled only when the current Node entry resolves exactly to the managed SnowLuma dist under the active work directory. Runtime config, SQLite/data, logs, credentials, and unrelated application directories are outside the replacement set.
+
+
+## BDU generic battle command boundary (candidate)
+
+The battle runtime retains the existing command ID, prefix, license and group
+permissions and output preference precedence. It separates Riot ID from a
+bounded raw `query_tail`; all suffix meanings and data computations are
+server-owned. A successful tail request must acknowledge
+`meta.battle_query_version=1`. Unacknowledged legacy success is rejected.
+Text and image segments reuse existing validation and transport.
+
+Opaque list contexts are held only in a bounded in-memory map (1024 entries,
+five-minute TTL), keyed by backend/group/requester/player. They are forwarded
+without sending QQ identities to the provider. The backend validates scope,
+mode, region, expiry and platform/gameId order. Tokens do not grant data access.

@@ -213,3 +213,15 @@ Never commit translation API keys or other runtime secrets.
 - Create and validate a rollback point before code switch when using the audited deploy workflow.
 - Persisted deployment state is untrusted data; remote helpers parse it as data and never `source`, dot-load, or `eval` it.
 - A failed post-switch exact-build/health check must restore the previous code or clearly surface incomplete recovery.
+
+
+## BDU rollout and acceptance (candidate)
+
+Update lolapisevers V3 Release first, then the exact-main GroupGuard
+self-update artifact. Retain runtime config, SQLite, logs and secrets.
+Check ordinary overview, time/help text, mode combinations and list-to-detail
+selection. Test a different group/requester cannot inherit a list token;
+expired or shifted data must not silently select a different match. Verify
+explicit group delivery preference and prior no-tail commands. If extended
+requests are not acknowledged, do not deliver an ordinary legacy result.
+Record exact runtime SHA and actual host acceptance separately from CI.
