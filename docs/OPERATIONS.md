@@ -225,3 +225,16 @@ expired or shifted data must not silently select a different match. Verify
 explicit group delivery preference and prior no-tail commands. If extended
 requests are not acknowledged, do not deliver an ordinary legacy result.
 Record exact runtime SHA and actual host acceptance separately from CI.
+
+## SBC installation and acceptance
+
+1. Update lolapisevers first using the verified V3 Release channel.
+2. Verify the service build and GET /api/v1/query/capabilities. Use authorized
+   query data to check an overview, a list followed by a matching third
+   encounter and a mode plus performance query.
+3. Use GroupGuard WebUI update check to discover the unexpired main-push
+   groupguard-self-update artifact. Verify the application build after the
+   owner starts the update. The plugins Release is the OneBot distribution
+   channel and the WebUI selects its own Actions artifact.
+4. Verify image guidance, local help, text and forwarded output, query tester
+   output, group settings, and consistent freshness on cache or snapshot results.

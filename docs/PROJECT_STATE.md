@@ -1,21 +1,13 @@
 # GroupGuard Project State
 
-## BDU — 2026-12-07, active development (Issue #101)
+## SBC — coordinated boundary and release
 
-The first candidate (8409f5a14a33) passed GroupGuard CI and Build. The
-candidate preserves the raw battle command tail as `query_tail` rather than
-concatenating it into a region. Tail requests require an explicit
-`meta.battle_query_version=1` acknowledgement on successful responses.
-It also forwards opaque five-minute battle-list context tokens, scoped in
-bounded memory by backend, group, requester and player; no QQ identity is
-sent to the battle service and no tokens are persisted. Ordinary no-tail
-queries keep their existing request shape. Existing group/profile delivery
-preferences and the shared delivery envelope remain unchanged.
-This is a draft checkpoint, not an accepted self-update artifact.
-Complete backend acceptance, coordinated rollout and exact-head CI remain
-required (lolapisevers #131 / PR #132).
-
-Updated: 2026-12-02
+BDU merged in PR #102 (4d781b52697e) and its exact-main build was
+47777875140. The latest BDU builds have not been installed by the owner.
+The SBC consumer uses a canonical battle route, keeps local help and match
+context, and requests bounded image guidance. The service and GroupGuard
+are coordinated through the existing V3 and main-push update channels.
+See the runbook for release and owner acceptance checks.
 
 ## GG-UX-001 (2026-12-02) — release candidate, PR #99
 

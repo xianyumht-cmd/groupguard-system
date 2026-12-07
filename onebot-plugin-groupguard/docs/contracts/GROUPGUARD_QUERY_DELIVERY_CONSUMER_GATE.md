@@ -124,3 +124,16 @@ does not change envelope keys, image limits or SHA-256 checks. It retains
 tokens for five minutes in a bounded requester/group/backend/player scope.
 Time and help are served as ordinary text segments; other views use the
 existing delivery plan. No fallback to public/direct upstream queries.
+
+## SBC battle contract
+
+New battle calls use POST /api/v1/query with protocol lol-query.v1. GroupGuard
+maps command aliases to typed region, mode, view and match index fields.
+The service never receives the chat command. The shared delivery parser uses
+the expected protocol and checks the image byte count and SHA-256. The battle
+client rejects any success with a mismatched view or mode.
+
+Only an ordinary overview can fall back to /api/v1/groupguard/query on verified
+canonical route absence. Expanded queries report the older service explicitly.
+Service business errors and network failures do not trigger a second request.
+The old consumer remains supported by the service adapter.

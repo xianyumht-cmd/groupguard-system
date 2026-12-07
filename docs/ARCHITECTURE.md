@@ -213,16 +213,34 @@ WebUI authenticated confirmation
 The supervisor intentionally stays in the old process image while `dist` is replaced, so it can restore the previous files even when the newly written worker cannot start. The updater is enabled only when the current Node entry resolves exactly to the managed SnowLuma dist under the active work directory. Runtime config, SQLite/data, logs, credentials, and unrelated application directories are outside the replacement set.
 
 
-## BDU generic battle command boundary (candidate)
+## SBC interaction and service boundary
 
-The battle runtime retains the existing command ID, prefix, license and group
-permissions and output preference precedence. It separates Riot ID from a
-bounded raw `query_tail`; all suffix meanings and data computations are
-server-owned. A successful tail request must acknowledge
-`meta.battle_query_version=1`. Unacknowledged legacy success is rejected.
-Text and image segments reuse existing validation and transport.
+GroupGuard owns user intent, command validation, help, group configuration
+and permissions, throttling, identifying the requester for local interaction
+context, envelope integrity and OneBot delivery. lolapisevers owns all
+business data acquisition, verification, calculations, freshness, caching,
+snapshots and rendering. The WebUI test route uses the same delivery client
+for lolapisevers-backed queries as the chat commands.
 
-Opaque list contexts are held only in a bounded in-memory map (1024 entries,
-five-minute TTL), keyed by backend/group/requester/player. They are forwarded
-without sending QQ identities to the provider. The backend validates scope,
-mode, region, expiry and platform/gameId order. Tokens do not grant data access.
+Battle commands map localized aliases to stable region, mode and view IDs in
+the runtime plugin. It generates the image guidance from the primary command
+spellings. The service attaches a bounded plain-text footer after its
+business information. GroupGuard keeps the opaque list token in bounded
+memory scoped by backend, group, user, player, region and mode. The request
+carries no group or user ID. The list order and token validity remain server
+responsibilities.
+
+### Cross-repository responsibility matrix
+
+| Feature and entry | Implemented evidence and dependency | Ownership assessment and impact | SBC correction and verification |
+| --- | --- | --- | --- |
+| Battle overview, list, time, match, rank, champions, performance and modes | GroupGuard intranet_battle_runtime_plugin.ts → service routers/groupguard_delivery.py → services/cross_query_service.py and services/battle_delivery.py | **High.** Released service parsed GroupGuard suffixes; renderer embedded help. Service already owns verified identity, list ordering and BDU analytics. | Typed intent, legacy translation at the route boundary, local aliases/help and bounded renderer annotations. Verify view and mode parity, context order/scope/expiry, identity and refusal. |
+| Account restriction, 查封号 | intranet_query_runtime_plugin.ts → service get_lolban_service → lolban_service.py and api_parser_center.py | **High for diagnostics.** Active chat uses service calculations. WebUI tester directly read a raw compatibility endpoint or a configured provider and interpreted status. | Use validated delivery in runtime and WebUI. Preserve account attribute semantics, provider failover and login/punishment separation. Verify contract and diagnostic result. |
+| Hextech augments, hero/build recommendation and shards | intranet_query_runtime_plugin.ts and intranet_shard_query_service.ts → aram_augments_service.py and shard_service.py | **Medium for diagnostics.** Runtime delegates hero lookup, recommendations, data sources and rendering. Augment diagnostics previously read a raw route. | Test through the same delivery client used by chat. Verify hero input, format and existing provider/snapshot tests. |
+| Risk lookup and reporting | intranet_risk_runtime_plugin.ts → contact_risk_service.py and contact_risk_report_delivery.py | **High for diagnostics.** Chat already uses the shared query/report service. WebUI used a direct scammer-provider query and a placeholder local peer result. | Real service delivery for both diagnostics. Preserve service write authentication, idempotence, evidence and existing report permissions. Verify QQ and WeChat request mapping. |
+| Configured dynamic lookup | intranet_dynamic_command_plugin.ts → dynamic_query_service.py | **Conforming.** GroupGuard owns trigger and input mapping. Service resolves configured providers, normalization and snapshots. | Preserve catalog and parameters. Verify existing dynamic tests. |
+| ELE build lookup, retired hidden/video | ele_build_runtime_plugin.ts has its own build service; retired commands are excluded by the active registry | **Outside shared LoL query execution.** ELE is a separate build-resource integration. Retired capabilities are absent from service discovery. | Preserve existing ELE and retired-feature behavior. Verify ELE and retired-feature regressions. |
+| Image, text, forwarded delivery and errors | groupguard_query_delivery_client.ts and intranet_query_service.ts → service query_delivery.py and image renderers | **Conforming core.** Existing envelope checks image size and SHA-256. A service fallback chooses a compatible representation. | Reuse the segment validator on both protocols. Reject wrong battle scope and redirects. Test each format, image digest and retryable failure. |
+| Configuration, diagnostics and observability | GroupGuard query_api.ts, query_webui_facade.ts and query_delivery_observability.ts; service query admin and service_quality.py | **Medium.** App settings and platform delivery telemetry belong to GroupGuard; source settings and service stages belong to lolapisevers. | Keep config keys and precedence. Use typed delivery for admin tests; canonical correlation and route telemetry remain available. |
+| Storage, caching and scheduling | GroupGuard uses in-memory list tokens; service cross_query_service.py, cross_snapshot_service.py and storage_governance.py own data state | **Conforming.** Data and snapshots are already shared across formats and providers. | Keep bounds, singleflight, freshness and retention. Keep annotation content out of persistent state and caches. Verify concurrent and historical paths. |
+| Publication and update | self_update_service.ts and groupguard-build.yml; service V3 workflow, Release metadata and release_task_scheduler.py | **Conforming.** Different verified channels with a coordinated order. | Service first, then the successful main push artifact and normal plugins distribution. Verify direct forward selection and hashes. |

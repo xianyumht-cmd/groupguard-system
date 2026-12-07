@@ -26,7 +26,7 @@ const originalFetch = globalThis.fetch;
 
 try {
   configStateService.setConfig(normalizePluginConfig({
-    lolApiBaseUrl: 'http://lol-api.test:5001',
+    lolApiBaseUrl: 'http://127.0.0.1:5001',
     scammerQueryUrls: ['http://scammer-api.test/query?qq={qq}'],
     eleBuildApiBaseUrl: 'http://ele-api.test/api',
     global: {
@@ -41,23 +41,23 @@ try {
     queryFetchCount += 1;
     requestedUrl = String(input);
     requestedInit = init;
-    return new Response(JSON.stringify({
-      name: 'ZCG烧火棍丘丘人#73557',
-      recent_matches: []
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' }
-    });
+    if (new URL(requestedUrl).pathname.startsWith('/api/v1/')) {
+      const query = JSON.parse(String(init?.body));
+      return Response.json({
+        protocol: query.protocol || 'groupguard-query-delivery.v1',
+        ok: true, feature: query.feature, request_id: 'fixture-server', client_request_id: query.request_id,
+        delivery: { kind: 'segments', segments: [{ type: 'text', text: '已验证的交付结果' }] },
+        error: null, retry: { allowed: false, after_seconds: 0 },
+        meta: { view: query.parameters.view, mode: query.parameters.mode }
+      });
+    }
+    return Response.json({ build: 'fixture' });
   }) as typeof fetch;
 
-  const banSuccess = await testQueryEndpoint({
-    type: 'lol_ban',
-    param: '2621735529'
-  });
+  const banSuccess = await testQueryEndpoint({ type: 'lol_ban', param: '123456789' });
   const banUrl = new URL(requestedUrl);
-  assert.equal(banUrl.pathname, '/api/v2/lolban');
-  assert.equal(banUrl.searchParams.get('qq'), '2621735529');
-  assert.equal(banUrl.searchParams.get('compat'), 'napcat');
+  assert.equal(banUrl.pathname, '/api/v1/groupguard/query');
+  assert.deepEqual(JSON.parse(String(requestedInit?.body)).parameters, { qq: '123456789' });
   assert.equal(banSuccess.ok, true);
   assert.equal(requestedInit?.redirect, 'manual');
 
@@ -89,9 +89,12 @@ try {
     url: 'http://127.0.0.1:5099/private'
   });
   const scammerUrl = new URL(requestedUrl);
-  assert.equal(scammerUrl.hostname, 'scammer-api.test');
-  assert.equal(scammerUrl.searchParams.get('qq'), '12345');
+  assert.equal(scammerUrl.hostname, '127.0.0.1');
+  assert.deepEqual(JSON.parse(String(requestedInit?.body)).parameters, { identifier_type: 'qq', identifier: '12345' });
   assert.equal(scammer.ok, true);
+  const peer = await testQueryEndpoint({ type: 'peer', param: 'wx_example' });
+  assert.equal(JSON.parse(String(requestedInit?.body)).feature, 'peer');
+  assert.equal(peer.ok, true);
 
   const ele = await testQueryEndpoint({
     type: 'ele_build',
@@ -103,18 +106,16 @@ try {
   assert.equal(eleUrl.pathname, '/api/build/active/demo-build');
   assert.equal(ele.ok, true);
 
-  const success = await testQueryEndpoint({
-    type: 'lol_battle',
-    param: 'ZCG烧火棍丘丘人#73557'
-  });
+  const success = await testQueryEndpoint({ type: 'lol_battle', param: 'Fixture#12345 海克斯 表现', region: '艾欧尼亚' });
   const battleUrl = new URL(requestedUrl);
-  assert.equal(battleUrl.pathname, '/cross_query');
-  assert.equal(battleUrl.searchParams.get('name'), 'ZCG烧火棍丘丘人#73557');
-  assert.equal(battleUrl.searchParams.get('output'), 'pretty');
-  assert.equal(battleUrl.searchParams.has('qq'), false);
+  assert.equal(battleUrl.pathname, '/api/v1/query');
+  assert.equal(battleUrl.search, '');
+  assert.deepEqual(JSON.parse(String(requestedInit?.body)).parameters, {
+    name: 'Fixture#12345', region: 'HN1', mode: 'hextech', view: 'performance'
+  });
   assert.equal(success.ok, true);
-  assertHttpResult(success, 'battle success must include HTTP response');
-  assert.equal(success.response.status, 200);
+  assert.equal(success.finalReplyPreview, '已验证的交付结果');
+  assert.ok('response' in success && success.response && !('json' in success.response));
 
   let redirectFetchCount = 0;
   globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
@@ -133,7 +134,7 @@ try {
   assert.equal(redirectFetchCount, 1, 'query tester must not follow redirect hops');
   assert.equal(redirectRejected.ok, false);
   assertErrorResult(redirectRejected, 'redirect rejection must include an error');
-  assert.equal(redirectRejected.error, 'upstream_http_302');
+  assert.equal(redirectRejected.error, 'delivery_redirect_http_302');
 
   let declaredBodyCancelled = false;
   const declaredOversizedStream = new ReadableStream<Uint8Array>({
@@ -151,10 +152,7 @@ try {
       'content-length': String(256 * 1024 + 1)
     }
   })) as typeof fetch;
-  const declaredOversized = await testQueryEndpoint({
-    type: 'lol_battle',
-    param: 'ZCG烧火棍丘丘人#73557'
-  });
+  const declaredOversized = await testQueryEndpoint({ type: 'ele_build', param: 'demo-build' });
   assert.equal(declaredOversized.ok, false);
   assertErrorResult(declaredOversized, 'declared oversized response must include an error');
   assert.match(declaredOversized.error, /^upstream_body_too_large_262145$/);
@@ -173,10 +171,7 @@ try {
     status: 200,
     headers: { 'content-type': 'application/json' }
   })) as typeof fetch;
-  const streamedOversized = await testQueryEndpoint({
-    type: 'lol_battle',
-    param: 'ZCG烧火棍丘丘人#73557'
-  });
+  const streamedOversized = await testQueryEndpoint({ type: 'ele_build', param: 'demo-build' });
   assert.equal(streamedOversized.ok, false);
   assertErrorResult(streamedOversized, 'streamed oversized response must include an error');
   assert.match(streamedOversized.error, /^upstream_body_too_large_/);
@@ -190,10 +185,7 @@ try {
     headers: { 'content-type': 'application/json' }
   })) as typeof fetch;
 
-  const rejected = await testQueryEndpoint({
-    type: 'lol_battle',
-    param: 'ZCG烧火棍丘丘人#73557'
-  });
+  const rejected = await testQueryEndpoint({ type: 'ele_build', param: 'demo-build' });
   assert.equal(rejected.ok, false);
   assertHttpResult(rejected, 'HTTP rejection must include response details');
   assert.equal(rejected.error, 'upstream_http_422');

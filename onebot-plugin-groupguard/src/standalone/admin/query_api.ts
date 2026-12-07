@@ -1,6 +1,13 @@
 import { configStateService } from '../../core/state-services/config_state_service';
 import { saveConfigStrict } from '../../commands/common';
-import { requestShardDelivery } from '../../dynamic-commands/intranet_query_runtime_plugin';
+import { parseBattleQueryInput } from '../../dynamic-commands/intranet_battle_runtime_plugin';
+import { parseRiskIdentifier } from '../../dynamic-commands/intranet_risk_runtime_plugin';
+import {
+  normalizeIntranetPreferredOutput,
+  requestBattleDelivery,
+  requestIntranetDelivery,
+  type IntranetDeliveryRequestOptions
+} from '../../services/intranet_query_service';
 import { ARAM_COMMAND_NAME } from '../../dynamic-commands/aram_command_names';
 import { applyPatch } from './object_patch';
 import type { SnowLumaAdminServerOptions } from './types';
@@ -27,8 +34,8 @@ const QUERY_TYPES: Array<{ type: QueryType; name: string; trigger: string; featu
   { type: 'lol_hidden', name: '查隐藏', trigger: '查隐藏', featureKey: 'query.lol_hidden', dataSource: 'local-api' },
   { type: 'lol_shard', name: '查合集', trigger: '查合集', featureKey: 'query.lol_shard', dataSource: 'local-api' },
   { type: 'lol_aram_augments', name: ARAM_COMMAND_NAME, trigger: ARAM_COMMAND_NAME, featureKey: 'query.lol_aram_augments', dataSource: 'local-api' },
-  { type: 'scammer', name: '骗子查询', trigger: '查骗子', featureKey: 'query.scammer', dataSource: 'external' },
-  { type: 'peer', name: '同行查询', trigger: '查同行', featureKey: 'query.peer', dataSource: 'local-db' },
+  { type: 'scammer', name: '骗子查询', trigger: '查骗子', featureKey: 'query.scammer', dataSource: 'local-api' },
+  { type: 'peer', name: '同行查询', trigger: '查同行', featureKey: 'query.peer', dataSource: 'local-api' },
   { type: 'ele_build', name: 'ELE下载', trigger: 'ELE下载', featureKey: 'dynamic.ele_build', dataSource: 'external' }
 ];
 
@@ -79,13 +86,12 @@ function wrapperModeFor(config: any, type: QueryType): string {
 }
 
 function rowUrl(config: any, type: QueryType): string {
-  if (type === 'lol_ban') return config.lolApiBaseUrl || config.lolBanPrimaryUrl || '';
+  if (type === 'lol_ban') return config.lolApiBaseUrl || '';
   if (type === 'lol_battle') return config.lolApiBaseUrl || '';
   if (type === 'lol_hidden') return config.lolApiBaseUrl || config.lolQueryUrl || '';
   if (type === 'lol_shard') return config.lolApiBaseUrl || '';
   if (type === 'lol_aram_augments') return config.lolApiBaseUrl || '';
-  if (type === 'scammer') return Array.isArray(config.scammerQueryUrls) ? config.scammerQueryUrls[0] || '' : '';
-  if (type === 'peer') return '本地数据库';
+  if (type === 'scammer' || type === 'peer') return config.lolApiBaseUrl || '';
   if (type === 'ele_build') return config.eleBuildApiBaseUrl || '';
   return '';
 }
@@ -233,89 +239,9 @@ export function patchQueryConfig(options: SnowLumaAdminServerOptions, patch: Rec
   return getQueryOverview();
 }
 
-function replaceTemplate(url: string, param: string, extra: Record<string, any> = {}): string {
-  let out = String(url || '');
-  const map: Record<string, string> = {
-    qq: param,
-    query: param,
-    keyword: param,
-    name: param,
-    value: param,
-    ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, String(v ?? '')]))
-  };
-  for (const [key, value] of Object.entries(map)) {
-    out = out.replaceAll(`{${key}}`, encodeURIComponent(value));
-    out = out.replaceAll(`$${key}`, encodeURIComponent(value));
-  }
-  return out;
-}
-
-function addQueryParam(urlText: string, key: string, value: string): string {
-  const url = new URL(urlText);
-  if (!url.searchParams.has(key)) url.searchParams.set(key, value);
-  return url.toString();
-}
-
-function buildTestUrl(type: QueryType, param: string, payload: any): string {
-  const config = getConfigAny();
-  if (type === 'custom') {
-    throw new Error('WebUI 查询测试器已禁止任意 URL；请先在查询配置中保存数据源后再测试');
-  }
-  if (type === 'lol_ban') {
-    let url = '';
-    if (config.lolApiBaseUrl) {
-      const base = String(config.lolApiBaseUrl).replace(/\/+$/, '');
-      url = `${base}/api/v2/lolban?qq=${encodeURIComponent(param)}&output=json&compat=napcat`;
-    } else {
-      url = replaceTemplate(config.lolBanPrimaryUrl || '', param);
-    }
-    if (!url) throw new Error('未配置 lolBanPrimaryUrl 或 lolApiBaseUrl');
-    if (!/[?&](qq|uin|account)=/.test(url) && !url.includes('{') && !url.includes('$')) url = addQueryParam(url, 'qq', param);
-    return url;
-  }
-  if (type === 'lol_battle') {
-    const base = String(config.lolApiBaseUrl || '').trim().replace(/\/+$/, '');
-    if (!base) throw new Error('未配置 lolApiBaseUrl');
-    const url = new URL(`${base}/cross_query`);
-    url.searchParams.set('name', param);
-    url.searchParams.set('output', 'pretty');
-    const region = String(payload?.region || '').trim();
-    if (region) url.searchParams.set('region', region);
-    return url.toString();
-  }
-  if (type === 'lol_hidden') {
-    let url = replaceTemplate(config.lolQueryUrl || '', param, { type });
-    if (!url) throw new Error('未配置 lolQueryUrl');
-    if (!/[?&](qq|uin|account|name)=/.test(url) && !url.includes('{') && !url.includes('$')) url = addQueryParam(url, 'name', param);
-    if (config.lolAuthKey && !/[?&](key|auth|zhanjikey|token)=/.test(url)) url = addQueryParam(url, 'zhanjikey', config.lolAuthKey);
-    return url;
-  }
-  if (type === 'lol_shard') {
-    throw new Error('查合集测试必须通过统一内网交付客户端');
-  }
-  if (type === 'lol_aram_augments') {
-    const base = String(config.lolApiBaseUrl || '').trim().replace(/\/+$/, '');
-    if (!base) throw new Error('未配置 lolApiBaseUrl');
-    const url = new URL(`${base}/aram_augments`);
-    url.searchParams.set('hero', param);
-    url.searchParams.set('output', 'json');
-    return url.toString();
-  }
-  if (type === 'scammer') {
-    const urls = Array.isArray(config.scammerQueryUrls) ? config.scammerQueryUrls : [];
-    let url = replaceTemplate(String(urls[0] || ''), param);
-    if (!url) throw new Error('未配置 scammerQueryUrls');
-    if (!/[?&](qq|uin|account|keyword)=/.test(url) && !url.includes('{') && !url.includes('$')) url = addQueryParam(url, 'qq', param);
-    return url;
-  }
-  if (type === 'peer') {
-    throw new Error('同行查询走本地数据库，不使用外部 URL');
-  }
-  if (type === 'ele_build') {
-    const base = String(config.eleBuildApiBaseUrl || 'http://www.ele00001.cc.cd/api').replace(/\/+$/, '');
-    return `${base}/build/active/${encodeURIComponent(param)}`;
-  }
-  throw new Error(`未知查询类型: ${type}`);
+function buildEleTestUrl(param: string): string {
+  const base = String(getConfigAny().eleBuildApiBaseUrl || 'http://www.ele00001.cc.cd/api').replace(/\/+$/, '');
+  return base + '/build/active/' + encodeURIComponent(param);
 }
 
 function assertSafeTestUrl(url: string): void {
@@ -358,94 +284,81 @@ async function readResponseBodyLimited(response: Response, maxBytes = MAX_RESPON
   return body;
 }
 
-function normalizeShardPreferred(value: unknown): 'auto' | 'text' | 'image' | 'forward' {
-  return value === 'text' || value === 'image' || value === 'forward' ? value : 'auto';
-}
+const INTRANET_TEST_FEATURES = {
+  lol_ban: 'lolban', lol_battle: 'battle', lol_shard: 'shard',
+  lol_aram_augments: 'aram', scammer: 'scammer', peer: 'peer'
+} as const;
 
-function safeAdminError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  return raw.replace(/https?:\/\/\S+/gi, '[redacted-url]').slice(0, 300);
-}
-
-function shardReplyPreview(plan: Awaited<ReturnType<typeof requestShardDelivery>>['plan']): string {
-  if (plan.kind === 'forward') return `查合集预览：合并转发 ${plan.nodes.length} 个节点`;
+function previewReply(plan: Awaited<ReturnType<typeof requestIntranetDelivery>>['plan']): string {
+  if (plan.kind === 'forward') return '合并转发 ' + plan.nodes.length + ' 个节点';
   const text = plan.segments
-    .map((segment) => segment.type === 'text' ? segment.data.text : '')
-    .filter(Boolean)
-    .join('\n')
-    .trim();
-  const images = plan.segments.filter((segment) => segment.type === 'image').length;
-  if (text) return text;
-  if (images) return `查合集预览：接口返回 ${images} 张图片`;
-  return '查合集预览：接口已返回最终交付载荷。';
+    .map(segment => segment.type === 'text' ? segment.data.text : '')
+    .filter(Boolean).join('\n').trim();
+  const images = plan.segments.filter(segment => segment.type === 'image').length;
+  return text || '接口返回 ' + images + ' 张图片';
 }
 
-async function testShardDeliveryQuery(param: string, payload: any) {
+function diagnosticParameters(
+  type: keyof typeof INTRANET_TEST_FEATURES, param: string, region: unknown
+): IntranetDeliveryRequestOptions['parameters'] {
+  if (type === 'lol_ban') return { qq: param };
+  if (type === 'lol_shard' || type === 'lol_aram_augments') return { hero: param };
+  if (type === 'scammer' || type === 'peer') {
+    const identifier = parseRiskIdentifier(param);
+    if (!identifier) throw new Error('请输入有效的QQ号或微信号');
+    return { identifier_type: identifier.type, identifier: identifier.value };
+  }
+  const [player, ...suffix] = param.split(/\s+/);
+  const command = [player, String(region || '').trim(), ...suffix].filter(Boolean).join(' ');
+  const parsed = parseBattleQueryInput(command);
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const battle = parsed.value;
+  if (battle.view === 'help' || battle.view === 'match') {
+    throw new Error('帮助和指定场次请在群聊中使用，指定场次需要对应列表的上下文');
+  }
+  return {
+    name: battle.playerId, view: battle.view,
+    ...(battle.region ? { region: battle.region } : {}),
+    ...(battle.mode ? { mode: battle.mode } : {})
+  };
+}
+
+async function testIntranetQuery(type: keyof typeof INTRANET_TEST_FEATURES, param: string, payload: any) {
   const config = getConfigAny();
   const global = getGlobalAny();
   const baseUrl = String(config.lolApiBaseUrl || '').trim();
   if (!baseUrl) throw new Error('未配置 lolApiBaseUrl');
+  const feature = INTRANET_TEST_FEATURES[type];
+  const parameters = diagnosticParameters(type, param, payload?.region);
+  const preferred = normalizeIntranetPreferredOutput(outputFormatFor(config, global, type));
   const timeoutMs = Math.max(3000, Math.min(Number(payload?.timeoutMs || (global.lolQueryRequestTimeoutSeconds || 20) * 1000), 120000));
-  const preferred = normalizeShardPreferred(outputFormatFor(config, global, 'lol_shard'));
   const startedAt = Date.now();
+  const request = { method: 'POST', dataSource: 'local-api', feature, preferred, timeoutMs };
   try {
-    const { envelope, plan } = await requestShardDelivery({
-      baseUrl,
-      hero: param,
-      preferred,
-      timeoutMs,
-      requestId: `admin-shard-${Date.now().toString(36)}`
-    });
+    const options = { baseUrl, feature, parameters, preferred, timeoutMs, requestId: 'admin-' + startedAt.toString(36) };
+    const { envelope, plan } = feature === 'battle'
+      ? await requestBattleDelivery(options)
+      : await requestIntranetDelivery(options);
     return {
       ok: envelope.ok,
       error: envelope.ok ? '' : envelope.error?.code || 'delivery_error',
-      type: 'lol_shard',
-      commandProfile: getProfile(config, 'lol_shard'),
-      request: {
-        url: '/api/v1/groupguard/query',
-        method: 'POST',
-        dataSource: 'local-api',
-        feature: 'shard',
-        hero: param,
-        preferred,
-        timeoutMs
-      },
+      type, commandProfile: getProfile(config, type),
+      request: { ...request, url: envelope.protocol === 'lol-query.v1' ? '/api/v1/query' : '/api/v1/groupguard/query' },
       response: {
-        ok: envelope.ok,
-        elapsedMs: Date.now() - startedAt,
-        protocol: envelope.protocol,
-        deliveryKind: plan.kind,
-        segmentTypes: envelope.delivery.segments.map((segment) => segment.type),
-        retry: envelope.retry,
-        error: envelope.error,
-        meta: envelope.meta
+        ok: envelope.ok, elapsedMs: Date.now() - startedAt, protocol: envelope.protocol,
+        deliveryKind: plan.kind, segmentTypes: envelope.delivery.segments.map(segment => segment.type),
+        retry: envelope.retry, error: envelope.error, meta: envelope.meta
       },
       parsedPreview: {
-        protocol: envelope.protocol,
-        ok: envelope.ok,
-        feature: envelope.feature,
-        deliveryKind: plan.kind,
-        retryAllowed: envelope.retry.allowed,
-        errorCode: envelope.error?.code || ''
+        protocol: envelope.protocol, ok: envelope.ok, feature, deliveryKind: plan.kind,
+        retryAllowed: envelope.retry.allowed, errorCode: envelope.error?.code || ''
       },
-      finalReplyPreview: shardReplyPreview(plan)
+      finalReplyPreview: previewReply(plan)
     };
   } catch (error) {
-    return {
-      ok: false,
-      type: 'lol_shard',
-      request: {
-        url: '/api/v1/groupguard/query',
-        method: 'POST',
-        dataSource: 'local-api',
-        feature: 'shard',
-        hero: param,
-        preferred,
-        timeoutMs
-      },
-      error: safeAdminError(error),
-      elapsedMs: Date.now() - startedAt
-    };
+    const message = error instanceof Error ? error.message : 'delivery_error';
+    return { ok: false, type, request, error: message.replace(/https?:\/\/\S+/gi, '[redacted-url]').slice(0, 300),
+      elapsedMs: Date.now() - startedAt };
   }
 }
 
@@ -457,11 +370,12 @@ export async function testQueryEndpoint(payload: any) {
   if (!param) throw new Error('测试参数不能为空');
   if (type === 'custom') throw new Error('WebUI 查询测试器已禁止任意 URL；请先在查询配置中保存数据源后再测试');
   if (type === 'lol_ban' && !/^\d{5,11}$/.test(param)) throw new Error('查封号测试参数必须是 5-11 位 QQ 号');
-  if (type === 'peer') return testPeerLocalQuery(param);
-  if (type === 'lol_shard') return testShardDeliveryQuery(param, payload);
-
   assertNoCustomHeaders(payload);
-  const url = buildTestUrl(type, param, payload);
+  if (type !== 'ele_build') {
+    if (type === 'lol_hidden') throw new Error('查隐藏已停用');
+    return testIntranetQuery(type, param, payload);
+  }
+  const url = buildEleTestUrl(param);
   assertSafeTestUrl(url);
   const timeoutMs = Math.max(3000, Math.min(Number(payload?.timeoutMs || (getGlobalAny().lolQueryRequestTimeoutSeconds || 20) * 1000), 120000));
   const startedAt = Date.now();
@@ -481,9 +395,11 @@ export async function testQueryEndpoint(payload: any) {
     const preview = body.length > MAX_BODY_PREVIEW
       ? `${body.slice(0, MAX_BODY_PREVIEW)}\n...<truncated ${body.length - MAX_BODY_PREVIEW} chars>`
       : body;
-    const parsedPreview = summarizeParsedResult(type, parsed, body);
+    const parsedPreview = parsed && typeof parsed === 'object'
+      ? { keys: Object.keys(parsed).slice(0, 20) }
+      : { textPreview: body.slice(0, 300) };
     const finalReplyPreview = response.ok
-      ? buildFinalReplyPreview(type, param, parsedPreview, parsed, body)
+      ? body.slice(0, 300)
       : `查询失败：上游 HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
     return {
       ok: response.ok,
@@ -514,79 +430,4 @@ export async function testQueryEndpoint(payload: any) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function testPeerLocalQuery(param: string) {
-  const startedAt = Date.now();
-  return {
-    ok: true,
-    type: 'peer',
-    commandProfile: getProfile(getConfigAny(), 'peer'),
-    request: { dataSource: 'local-db', keyword: param },
-    response: {
-      ok: true,
-      elapsedMs: Date.now() - startedAt,
-      note: '同行查询走本地数据库；当前 WebUI 测试器已禁止请求外部接口。下一步需要接入现有本地同行查询函数后显示真实匹配结果。'
-    },
-    parsedPreview: { dataSource: 'local-db', keyword: param },
-    finalReplyPreview: `同行查询：${param}\n数据源：本地数据库\n说明：WebUI 已按本地库处理，不会请求 pianzi.lol。真实匹配结果待接入本地查询函数。`
-  };
-}
-
-function summarizeParsedResult(type: QueryType, parsed: any, body: string): any {
-  if (parsed && typeof parsed === 'object') {
-    const data = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (type === 'lol_ban') {
-      return {
-        code: parsed.code ?? parsed.result ?? '',
-        msg: parsed.msg ?? parsed.message ?? '',
-        qq: data.qq ?? '',
-        status: data.return ?? data.status ?? data.ban_status ?? '',
-        detail: data.ban_reason ?? data.banmsg ?? data.rammsg ?? parsed.err_msg ?? parsed.msg ?? '',
-        banTime: data.ban_time ?? data.banTime ?? '',
-        endTime: data.end_time ?? data.endTime ?? '',
-        reason: data.ban_reason ?? data.reason ?? ''
-      };
-    }
-    return {
-      code: parsed.code ?? parsed.result ?? '',
-      msg: parsed.msg ?? parsed.message ?? parsed.err_msg ?? '',
-      keys: Object.keys(parsed).slice(0, 20)
-    };
-  }
-  return { textPreview: String(body || '').slice(0, 300) };
-}
-
-function buildFinalReplyPreview(type: QueryType, param: string, parsedPreview: any, parsed: any, body: string): string {
-  if (type === 'lol_ban') {
-    const qq = parsedPreview?.qq || param;
-    const status = parsedPreview?.status || parsedPreview?.msg || '未知';
-    const lines = [`QQ：${qq}`, `状态：${status}`];
-    if (parsedPreview?.endTime) lines.push(`剩余：${parsedPreview.endTime}`);
-    if (parsedPreview?.reason) lines.push(`原因：${parsedPreview.reason}`);
-    if (parsedPreview?.banTime) lines.push(`封禁时间：${parsedPreview.banTime}`);
-    if (!parsedPreview?.endTime && !parsedPreview?.reason && !parsedPreview?.banTime) lines.push(`详情：${parsedPreview?.detail || '无详情'}`);
-    return lines.join('\n');
-  }
-  if (type === 'lol_battle') {
-    const msg = parsedPreview?.msg || parsed?.message || parsed?.msg || '接口已返回结果';
-    return `查战绩预览：${msg}\n输出格式：${outputFormatFor(getConfigAny(), getGlobalAny(), 'lol_battle')}`;
-  }
-  if (type === 'lol_hidden') {
-    const msg = parsedPreview?.msg || parsed?.message || parsed?.msg || '接口已返回结果';
-    return `查隐藏预览：${msg}\n输出格式：${outputFormatFor(getConfigAny(), getGlobalAny(), 'lol_hidden')}`;
-  }
-  if (type === 'lol_shard') {
-    return `查合集预览：统一内网交付客户端已返回。\n输出格式：${outputFormatFor(getConfigAny(), getGlobalAny(), 'lol_shard')}`;
-  }
-  if (type === 'lol_aram_augments') {
-    const hero = parsed?.hero?.title || parsed?.hero?.name || param;
-    const rows = Array.isArray(parsed?.rows) ? parsed.rows.length : 0;
-    return `${ARAM_COMMAND_NAME}预览：${hero}，推荐 ${rows} 条\n输出格式：image`;
-  }
-  if (type === 'scammer') {
-    const msg = parsedPreview?.msg || parsed?.message || parsed?.msg || String(body || '').slice(0, 160) || '接口已返回结果';
-    return `骗子查询预览：${msg}`;
-  }
-  return parsedPreview?.textPreview || parsedPreview?.msg || String(body || '').slice(0, 300);
 }

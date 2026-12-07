@@ -9,7 +9,12 @@ import {
   parseBattleQueryInput,
   resolveBattlePreferredOutput
 } from '../src/dynamic-commands/intranet_battle_runtime_plugin.ts';
-import { parseGroupGuardQueryDelivery } from '../src/services/groupguard_query_delivery_client.ts';
+import {
+  GROUPGUARD_QUERY_DELIVERY_PROTOCOL,
+  LOL_QUERY_PROTOCOL,
+  parseGroupGuardQueryDelivery,
+  requestGroupGuardQueryDelivery
+} from '../src/services/groupguard_query_delivery_client.ts';
 import { normalizeQueryOverviewForWebUi } from '../src/standalone/admin/query_webui_facade.ts';
 
 const fixtureRoot = fileURLToPath(new URL('../contracts/fixtures/groupguard-query-contracts/', import.meta.url));
@@ -24,11 +29,14 @@ async function loadTextEnvelope() {
   return {
     ...parsed,
     feature: 'battle',
+    protocol: LOL_QUERY_PROTOCOL,
     meta: {
       source: 'live',
       stale: false,
       count: 1,
       battle_query_version: 1,
+      view: 'overview',
+      mode: null,
       player: {
         name: '测试玩家#12345',
         region: '艾欧尼亚',
@@ -48,21 +56,35 @@ assert.equal(INTERACTION_PREFIXES.includes('查战绩'), false, 'legacy interact
 
 assert.deepEqual(parseBattleQueryInput('张三#12345'), {
   ok: true,
-  value: { playerId: '张三#12345', queryTail: '' }
+  value: { playerId: '张三#12345', view: 'overview' }
 });
 assert.deepEqual(parseBattleQueryInput('张三#12345 艾欧尼亚'), {
   ok: true,
-  value: { playerId: '张三#12345', queryTail: '艾欧尼亚' }
+  value: { playerId: '张三#12345', view: 'overview', region: 'HN1' }
 });
 assert.equal(parseBattleQueryInput('张三').ok, false);
 assert.equal(parseBattleQueryInput('张三#1').ok, false);
 assert.deepEqual(parseBattleQueryInput('张三#12345 海克斯 表现'), {
-  ok: true, value: { playerId: '张三#12345', queryTail: '海克斯 表现' }
+  ok: true, value: { playerId: '张三#12345', mode: 'hextech', view: 'performance' }
 });
 assert.deepEqual(parseBattleQueryInput('帮助'), {
-  ok: true, value: { playerId: '', queryTail: '帮助' }
+  ok: true, value: { playerId: '', view: 'help' }
 });
 assert.equal(parseBattleQueryInput('张三#12345 ' + 'x'.repeat(129)).ok, false);
+for (const [suffix, field, expected] of [
+  ['时间', 'view', 'time'], ['详细列表', 'view', 'list'], ['近期战绩', 'view', 'list'],
+  ['段位', 'view', 'ranked'], ['英雄池', 'view', 'champions'], ['常用英雄', 'view', 'champions'],
+  ['贡献', 'view', 'performance'], ['数据分析', 'view', 'performance'], ['模式', 'view', 'modes'],
+  ['海克斯乱斗', 'mode', 'hextech'], ['单双排位', 'mode', 'solo'], ['灵活组排', 'mode', 'flex'],
+  ['极地大乱斗', 'mode', 'aram'], ['斗魂竞技场', 'mode', 'arena'], ['第十五场', 'matchIndex', 15],
+  ['15', 'matchIndex', 15], ['bGp2 列表', 'region', 'BGP2'], ['表现 海克斯', 'mode', 'hextech']
+] as const) {
+  const parsed = parseBattleQueryInput('张三#12345 ' + suffix);
+  assert.equal(parsed.ok && parsed.value[field], expected, suffix);
+}
+for (const suffix of ['海克斯 时间', '模式 竞技场', '列表 英雄', '海克斯 灵活', '第16场', '未知后缀']) {
+  assert.equal(parseBattleQueryInput('张三#12345 ' + suffix).ok, false, suffix);
+}
 
 const envelope = await loadTextEnvelope();
 const originalConfig = structuredClone(configStateService.getConfig() as any);
@@ -212,9 +234,12 @@ try {
   assert.equal(capturedPayload.feature, 'battle');
   assert.deepEqual(capturedPayload.parameters, {
     name: '张三#12345',
-    query_tail: '艾欧尼亚'
+    view: 'overview',
+    region: 'HN1'
   });
   assert.equal(capturedPayload.preferred, 'text');
+  assert.equal(capturedPayload.protocol, LOL_QUERY_PROTOCOL);
+  assert.equal(capturedPayload.annotations, undefined);
   assert.equal(capturedPayload.capabilities.text, true);
   assert.equal(capturedPayload.capabilities.image, true);
   assert.equal(capturedPayload.capabilities.forward, true);
@@ -232,58 +257,97 @@ try {
     { ...input, rawArgument: '张三#12345 海克斯 表现' },
     context,
     (async (_baseUrl: string, payload: any) => {
-      assert.deepEqual(payload.parameters, { name: '张三#12345', query_tail: '海克斯 表现' });
-      return envelope;
+      assert.deepEqual(payload.parameters, { name: '张三#12345', view: 'performance', mode: 'hextech' });
+      return { ...envelope, meta: { ...envelope.meta, view: 'performance', mode: 'hextech' } };
     }) as any
   );
   assert.equal(expanded.ok, true);
   if (expanded.ok) assert.equal(expanded.response.type, 'structured');
 
+  const priorRequests: Array<{ path: string; parameters: unknown }> = [];
+  const priorEnvelope = { ...envelope, protocol: GROUPGUARD_QUERY_DELIVERY_PROTOCOL, meta: {} };
+  const priorService: typeof requestGroupGuardQueryDelivery = (baseUrl, payload, opts) =>
+    requestGroupGuardQueryDelivery(baseUrl, payload, {
+      ...opts,
+      fetchFn: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        priorRequests.push({ path, parameters: JSON.parse(String(init?.body)).parameters });
+        return path === '/api/v1/query'
+          ? Response.json({ detail: 'Not Found' }, { status: 404 })
+          : Response.json(priorEnvelope);
+      }
+    });
   const legacy = await executeBattleIntranetQuery(
-    { ...input, rawArgument: '张三#12345 第3场' },
-    context,
-    (async () => ({ ...envelope, meta: {} })) as any
+    { ...input, rawArgument: '张三#12345 海克斯 表现' }, context, priorService
   );
-  assert.equal(legacy.ok, true);
-  if (legacy.ok) {
-    assert.equal(legacy.response.type, 'text');
-    assert.match((legacy.response as any).text, /尚未支持扩展参数/);
-  }
+  assert.equal(legacy.ok && legacy.response.type, 'text');
+  if (legacy.ok && legacy.response.type === 'text') assert.match(legacy.response.text, /尚未支持扩展参数/);
+  assert.equal(priorRequests.length, 1, 'advanced request must not reach the old default route');
+  const legacyDefault = await executeBattleIntranetQuery(input, context, priorService);
+  assert.equal(legacyDefault.ok && legacyDefault.response.type, 'structured');
+  assert.deepEqual(priorRequests.slice(1), [
+    { path: '/api/v1/query', parameters: { name: '张三#12345', view: 'overview', region: 'HN1' } },
+    { path: '/api/v1/groupguard/query', parameters: { name: '张三#12345', region: 'HN1' } }
+  ]);
 
-  await executeBattleIntranetQuery(
-    { ...input, rawArgument: '帮助' }, context,
-    (async (_baseUrl: string, payload: any) => {
-      assert.deepEqual(payload.parameters, { query_tail: '帮助' });
-      return envelope;
-    }) as any
-  );
+  const missingPlayer: typeof requestGroupGuardQueryDelivery = (baseUrl, payload, opts) =>
+    requestGroupGuardQueryDelivery(baseUrl, payload, {
+      ...opts,
+      fetchFn: async (url) => {
+        assert.equal(new URL(String(url)).pathname, '/api/v1/query');
+        return Response.json({
+          ...envelope, ok: false, error: { code: 'not_found', user_message: '玩家不存在', retryable: false }
+        }, { status: 404 });
+      }
+    });
+  const missing = await executeBattleIntranetQuery(input, context, missingPlayer);
+  assert.equal(missing.ok && missing.response.type, 'structured');
+
+  const noCall = async (): Promise<never> => { assert.fail('unexpected service request'); };
+  const help = await executeBattleIntranetQuery({ ...input, rawArgument: '帮助' }, context, noCall);
+  assert.equal(help.ok && help.response.type, 'text');
+  if (help.ok && help.response.type === 'text') assert.match(help.response.text, /战绩查询用法/);
   const listToken = 'A'.repeat(32);
   await executeBattleIntranetQuery(
-    { ...input, rawArgument: '张三#12345 列表' }, context,
-    (async () => ({ ...envelope, meta: { ...envelope.meta, view: 'list', battle_context: listToken } })) as any
+    { ...input, rawArgument: '张三#12345 海克斯 列表' }, context,
+    async () => ({ ...envelope, meta: { ...envelope.meta, view: 'list', mode: 'hextech', battle_context: listToken } })
   );
-  await executeBattleIntranetQuery(
-    { ...input, rawArgument: '张三#12345 第3场' }, context,
-    (async (_baseUrl: string, payload: any) => {
-      assert.equal(payload.parameters.battle_context, listToken);
-      assert.equal(payload.parameters.query_tail, '第3场');
-      return envelope;
-    }) as any
+  const match = await executeBattleIntranetQuery(
+    { ...input, rawArgument: '张三#12345 海克斯 第三场' }, context,
+    async (_baseUrl, payload) => {
+      assert.deepEqual(payload.parameters, {
+        name: '张三#12345', mode: 'hextech', view: 'match', match_index: 3, battle_context: listToken
+      });
+      return { ...envelope, meta: { ...envelope.meta, view: 'match', mode: 'hextech' } };
+    }
   );
+  assert.equal(match.ok && match.response.type, 'structured');
   for (const other of [
-    { ...input, userId: '22222' },
-    { ...input, groupId: '22222' },
-    { ...input, rawArgument: '其他#12345 第3场' }
+    { ...input, userId: '22222', rawArgument: '张三#12345 海克斯 第3场' },
+    { ...input, groupId: '22222', rawArgument: '张三#12345 海克斯 第3场' },
+    { ...input, rawArgument: '其他#12345 海克斯 第3场' },
+    { ...input, rawArgument: '张三#12345 第3场' },
+    { ...input, rawArgument: '张三#12345 hn1 海克斯 第3场' }
   ]) {
-    await executeBattleIntranetQuery(
-      { ...other, rawArgument: other.rawArgument.includes('第3场') ? other.rawArgument : '张三#12345 第3场' },
-      context,
-      (async (_baseUrl: string, payload: any) => {
-        assert.equal(payload.parameters.battle_context, undefined);
-        return envelope;
-      }) as any
-    );
+    const invalid = await executeBattleIntranetQuery(other, context, noCall);
+    assert.equal(invalid.ok && invalid.response.type, 'text');
+    if (invalid.ok && invalid.response.type === 'text') assert.match(invalid.response.text, /先查同一玩家/);
   }
+
+  config.groups = {};
+  configStateService.setConfig(config);
+  let guidance: readonly string[] = [];
+  await executeBattleIntranetQuery(input, context, async (_baseUrl, payload) => {
+    assert.equal(payload.preferred, 'image');
+    guidance = payload.annotations?.lines || [];
+    return envelope;
+  });
+  assert.equal(guidance.length, 4);
+  assert.ok(guidance.every(line => Array.from(line).length <= 40));
+  for (const suffix of ['时间','列表','第N场','排位','英雄','表现','模式','海克斯','单双排','灵活','大乱斗','竞技场']) {
+    assert.ok(guidance.join(' ').includes(suffix), suffix);
+  }
+  assert.doesNotMatch(guidance.join(' '), /完整使用说明|查战绩 帮助/);
 
   let failedRequestCount = 0;
   const failed = await executeBattleIntranetQuery(
