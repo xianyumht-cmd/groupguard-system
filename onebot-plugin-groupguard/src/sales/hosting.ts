@@ -1,5 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
-import { normalize, productMatches, rankKnowledge, recommend, suggest, type Quote } from './consultation';
+import {
+  normalize,
+  orderProducts,
+  productMatches,
+  rankKnowledge,
+  recommend,
+  suggest,
+  type Quote,
+} from './consultation';
 import { randomUUID, createHash } from 'node:crypto';
 import { statfsSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
@@ -518,8 +526,10 @@ export class Hosting {
           .slice(0, 15)
           .map((i) => i.id + ' ' + i.name + ' ¥' + money(i.price) + (i.stock ? '' : '（缺货）'))
           .join('\n') || '暂时没有上架商品';
-      const guide = '发送“购买 商品编号 数量”下单，可附加微信或支付宝。发送“我的订单”查询。';
-      const command = /^(?:购买|下单|续费)\s+(\S+)\s+([1-9]|10)(?:\s+(微信|支付宝))?$/.exec(text);
+      const guide =
+        '发送“购买 商品编号 数量”下单，也可用商品全名或别名，可附加微信或支付宝。发送“我的订单”查询。';
+      const command =
+        /^(?:购买|下单|续费)[ \t　]+([^\r\n]+?)[ \t　]+([1-9]|10)(?:[ \t　]+(微信|支付宝))?$/.exec(text);
       const confirm = /^确认(购买|下单)$/.test(text);
       const buy = command
         ? {
@@ -576,18 +586,23 @@ export class Hosting {
         answer = '商品或报价已变动，请重新选择。\n' + menu;
       } else if (buy) {
         this.quotes.delete(user);
-        const chosen = catalog.find((i) => i.id === buy.sku);
+        const candidates = orderProducts(catalog, buy.sku.trim());
+        const chosen = candidates[0];
         const methods: string[] = chosen?.channels.filter((m: 'wechat' | 'alipay') => c[m].trim()) || [];
         const channel = buy.channel === 'any' && methods.length === 1 ? methods[0] : buy.channel;
-        if (
-          !chosen ||
-          !methods.length ||
-          (channel !== 'any' && !methods.includes(channel)) ||
-          !this.space() ||
-          !this.healthy ||
-          (c.mode === 'ASSISTED' && !this.device.online())
-        )
-          answer = '该商品或收款渠道暂不可用，请稍后再试。';
+        if (!chosen) answer = '没有找到对应的在售商品，请核对商品编号或名称。\n' + menu;
+        else if (candidates.length > 1)
+          answer =
+            '有多个商品使用这个名称，请改用商品编号下单。\n' +
+            candidates
+              .slice(0, 12)
+              .map((i) => i.id + ' ' + i.name + ' ¥' + money(i.price))
+              .join('\n');
+        else if (!methods.length || (channel !== 'any' && !methods.includes(channel)))
+          answer = '该商品暂不支持所选收款方式，请联系人工。';
+        else if (!this.space() || !this.healthy) answer = '订单服务暂不可用，请稍后再试。';
+        else if (c.mode === 'ASSISTED' && !this.device.online())
+          answer = '收款设备暂时离线，请稍后再试或转人工。';
         else
           try {
             const o = this.orders.create(user, chosen.id, buy.qty, channel, id);

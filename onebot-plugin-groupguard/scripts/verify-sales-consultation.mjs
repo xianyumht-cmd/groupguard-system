@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Hosting } from '../src/sales/hosting.ts';
-import { rankKnowledge, productMatches, suggest } from '../src/sales/consultation.ts';
+import { orderProducts, rankKnowledge, productMatches, suggest } from '../src/sales/consultation.ts';
 
 delete process.env.GG_RECEIPT_HOST;
 const dir = mkdtempSync(join(tmpdir(), 'gg-conversation-'));
@@ -44,6 +44,12 @@ try {
   api('product', item);
   api('import', { sku: item.id, text: 'fake-01\nfake-02\nfake-03\nfake-04' });
   assert.equal(productMatches([item], 'M12').length, 0);
+  const other = { ...item, id: 'M12', name: '高级 月卡', aliases: ['月票', 'M1'] };
+  assert.deepEqual(orderProducts([item, other], 'M1'), [item]);
+  assert.deepEqual(orderProducts([item, other], '高级 月卡'), [other]);
+  assert.deepEqual(orderProducts([item, other], '月票'), [item, other]);
+  assert.deepEqual(orderProducts([item, other], '高级'), []);
+  assert.deepEqual(orderProducts([item, other], 'm12'), [other]);
   assert.equal(suggest('我想买两张月票', item).qty, 2);
   assert.equal(suggest('不要买', item), undefined);
   assert.equal(suggest('我要11张', item), undefined);
@@ -54,6 +60,13 @@ try {
   for (const x of rows) api('article', x);
   assert.equal(rankKnowledge(rows, '安装失败怎么办')[0].row.answer, '乙');
   api('start');
+  api('product', other);
+  await chat('购买 月票 1');
+  assert.match(last(), /多个商品/);
+  await chat('购买 高级 1');
+  assert.match(last(), /没有找到/);
+  assert.equal(api('orders').length, 0);
+  api('product', { ...other, enabled: false });
   await chat('如何安装？');
   assert.match(last(), /请确认/);
   await chat('安装失败怎么办');
@@ -76,7 +89,7 @@ try {
   await chat('确认购买', user, seq);
   assert.equal(sent.length, count);
   fail = true;
-  await chat('购买 M1 1', second);
+  await chat('购买 月票 1', second);
   assert.equal(api('orders').length, 2);
   assert.equal(api('sessions').find((s) => s.user === second).pending, 1);
   assert.match(last(), /未确认/);

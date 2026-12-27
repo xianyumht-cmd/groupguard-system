@@ -5,6 +5,15 @@ export const normalize = (text: string) =>
     .toLowerCase()
     .replace(/\s+/g, '')
     .replace(/[。?！!？]+$/u, '');
+// Never place an order from a substring, fuzzy suggestion or previous conversation.
+export function orderProducts(catalog: Row[], input: string) {
+  const exact = catalog.find((i) => i.id === input);
+  if (exact) return [exact];
+  const key = normalize(input);
+  if (!key) return [];
+  return catalog.filter((i) => [i.id, i.name, ...i.aliases].some((s) => normalize(s) === key));
+}
+
 export function productMatches(catalog: Row[], text: string) {
   const query = normalize(text);
   return catalog

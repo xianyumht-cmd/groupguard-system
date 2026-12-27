@@ -148,17 +148,25 @@ async function verify(self) {
     assert.equal((await request('state', {}, { origin: 'https://invalid.example' })).status, 403);
     assert.equal((await api('state')).enabled, false);
     assert.ok(files().length > 0);
-    await api('save', { wechat: 'isolated test channel' });
-    await api('product', { id: 'test', name: '虚拟商品', price: 300, enabled: true });
-    await api('import', { sku: 'test', text: card });
+    await api('save', { wechat: 'isolated test channel', alipay: 'isolated alternate' });
+    await api('product', {
+      id: 'test1',
+      name: '测试商品（虚拟卡密）',
+      aliases: ['测试商品'],
+      price: 300,
+      enabled: true,
+    });
+    await api('import', { sku: 'test1', text: card });
     await api('start');
     assert.ok((await api('state')).accepting);
     emit(1, '商品', self);
-    emit(2, '购买 test 1 微信');
-    emit(2, '购买 test 1 微信');
+    emit(2, '购买 测试商品 1');
+    emit(2, '购买 测试商品 1');
     await wait(() => messages.length > 0, 'purchase reply');
     const orders = await api('orders');
-    assert.equal(orders.length, 1);
+    assert.equal(orders.length, 1, messages[0]?.message[0]?.data.text);
+    assert.equal(orders[0].sku, 'test1');
+    assert.equal(orders[0].channel, 'any');
     const [{ id, status, amount }] = orders;
     assert.equal(status, 'AWAITING_PAYMENT');
     assert.equal(amount, 300);
@@ -166,8 +174,8 @@ async function verify(self) {
     assert.ok(!JSON.stringify(messages).includes(card));
     await api('stop');
     assert.equal((await api('state')).accepting, false);
-    emit(3, '购买 test 1 微信', 30000003);
-    await api('confirm', { id, amount, reference: random() });
+    emit(3, '购买 test1 1 微信', 30000003);
+    await api('confirm', { id, amount, channel: 'wechat', reference: random() });
     await wait(async () => (await api('orders'))[0]?.status === 'DELIVERED', 'durable delivery after stop');
     assert.equal(messages.length, 2);
     assert.ok(messages.every((m) => m.action === 'send_private_msg' && m.user_id === user));
