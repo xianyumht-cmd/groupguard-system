@@ -123,3 +123,7 @@ The next task should be one of these explicit scopes only:
 3. **new product/maintenance work** — start from current `main` and one bounded requirement.
 
 Do not resume broad audit mode unless new current-main evidence justifies it.
+
+## Sales hosting
+
+Sales hosting candidate on feat/sales-hosting is disabled by default. See sales/IMPLEMENTATION_STATUS.md for the rollout gates. No sales deployment.

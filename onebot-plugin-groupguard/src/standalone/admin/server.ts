@@ -1,3 +1,5 @@
+import { sales } from '../../sales/hosting';
+import { renderSalesPage } from './sales_page';
 import { renderUxPage, getUxOverview, saveUxFeedback } from './ux_page';
 import http, { type Server } from 'http';
 import fs from 'fs';
@@ -113,6 +115,7 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
   const { host, port, token, tokenSource, tokenPath } = resolveServerConfig(options);
   const legacyCookieMigrationDeadline = Date.now() + LEGACY_COOKIE_MIGRATION_WINDOW_MS;
 
+  let salesWindow = 0, salesRequests = 0;
   const server: Server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${host}:${port}`);
     try {
@@ -161,6 +164,30 @@ export function startSnowLumaAdminServer(options: SnowLumaAdminServerOptions): S
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/sales.html') {
+        send(res, 200, applyWebUiTheme(renderSalesPage()), 'text/html; charset=utf-8');
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/sales') {
+        const fail = (status:number,error:string) => sendJson(res,status,{success:false,error});
+        if (Date.now() >= salesWindow) { salesWindow=Date.now()+60000; salesRequests=0; }
+        if (++salesRequests>180) return fail(429,'请求过多，请稍后重试');
+        const instance=sales();
+        if (!instance) return fail(503,'当前实例未配置销售服务或主号尚未连接');
+        const secret=process.env.GG_SALES_TOKEN || '';
+        if (secret.length<32 || secret===token || !isTokenMatch(String(req.headers['x-sales-token']||''),secret)
+          || !/^application\/json(;|$)/i.test(req.headers['content-type']||'')
+          || (req.headers.origin && !['http://'+req.headers.host,'https://'+req.headers.host].includes(req.headers.origin))
+          || req.headers['sec-fetch-site']==='cross-site') return fail(403,'销售权限验证失败');
+        try {
+          const {action,p}=JSON.parse(await readBody(req,600000));
+          sendJson(res,200,{success:true,data:instance.admin(action,p)});
+        } catch(error) {
+          const reason=String((error as Error).message);
+          fail(400,/^[\u4e00-\u9fa5，、。和： 0-9]{1,70}$/.test(reason)?reason:'操作失败，请核对参数及当前状态');
+        }
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/ux.html') {
         send(res, 200, applyWebUiTheme(renderUxPage()), 'text/html; charset=utf-8');
         return;

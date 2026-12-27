@@ -19,6 +19,7 @@ import { SnowLumaProfile } from '../hosts/snowluma_profile';
 import { GenericOneBotProfile } from '../hosts/generic_onebot_profile';
 import type { HostProfile } from '../hosts/host_profile';
 import type { OneBotActionClient } from '../protocol/onebot11/action_client';
+import { bindSales, closeSales, sales } from '../sales/hosting';
 import { isOneBotMessageEvent, normalizeOneBotEvent } from '../protocol/onebot11/types';
 import { getBuildInfo } from '../build_info';
 import {
@@ -199,6 +200,14 @@ async function start(): Promise<RuntimeState> {
 
   installQunGuanjiaRealtimeCapture();
 
+  let lastOnline = 0;
+  let authenticatedAt = -1;
+  let authenticatedId = '';
+  const salesOnline = () => {
+    const status = client.getConnectionStatus();
+    return Date.now()-lastOnline<75000 && status.connected && status.connectedAt === authenticatedAt &&
+      authenticatedId === process.env.GG_SALES_QQ && identityStateService.getBotId() === authenticatedId;
+  };
   let runtimeReady = false;
   const pendingEvents: unknown[] = [];
   const MAX_PENDING_EVENTS = 500;
@@ -207,8 +216,18 @@ async function start(): Promise<RuntimeState> {
     if (!event) return;
     const eventSelfId = String(event.self_id || '').trim();
     if (eventSelfId && eventSelfId !== identityStateService.getBotId()) contextStateService.setBotId(eventSelfId);
+    if (process.env.GG_SALES_ONLY === '1' && process.env.GG_SALES_QQ === eventSelfId && eventSelfId) {
+      if (isOneBotMessageEvent(event)) {
+        void sales()?.message(event).catch(() => logger.warn('销售消息未处理，请检查销售服务'));
+      }
+      return;
+    }
     if (!consumeGeneratedUploadEvent(event as Record<string, any>)) groupFileMirrorService.observeEvent(event);
     if (isOneBotMessageEvent(event)) {
+      if (sales()) {
+        try { if (await sales()!.message(event)) return; }
+        catch { logger.warn('销售消息未处理，请检查销售服务'); }
+      }
       observeQunGuanjiaRealtimeMessage(event);
       await handleGroupGuardMessage(event, ctx);
       return;
@@ -227,10 +246,28 @@ async function start(): Promise<RuntimeState> {
 
   const refreshBotIdentity = async (): Promise<void> => {
     try {
+      const connectedAt = client.getConnectionStatus().connectedAt;
       const loginInfo = await actions.call('get_login_info', {}) as { user_id?: string | number } | undefined;
       const botId = String(loginInfo?.user_id || '').trim();
       if (botId) {
+        if (connectedAt !== client.getConnectionStatus().connectedAt) return;
         contextStateService.setBotId(botId);
+        authenticatedAt = connectedAt;
+        authenticatedId = botId;
+        if (botId === process.env.GG_SALES_QQ) {
+          try {
+            const probe = async () => {
+              const stamp = client.getConnectionStatus().connectedAt;
+              try {
+                const status = await client.call('get_status',{});
+                if (stamp===client.getConnectionStatus().connectedAt) lastOnline=status?.online===true?Date.now():0;
+              } catch { lastOnline=0; }
+            };
+            await probe();
+            bindSales(dataDir,botId,{online:salesOnline,call:(name,p)=>client.call(name,p),probe});
+          }
+          catch { logger.warn('销售服务初始化失败，请检查数据目录和独立密钥'); }
+        }
         logger.info(`OneBot identity refreshed: ${botId}`);
       } else {
         logger.warn('OneBot identity refresh returned an empty user_id');
@@ -282,6 +319,7 @@ async function stop(signal: string, exitCode = 0): Promise<void> {
   try { await runtime?.adminServer?.close(); } catch (error) {
     console.error(`[GroupGuard:OneBot] admin webui close failed: ${String(error)}`);
   }
+  closeSales();
   try { await shutdownGroupGuard(); } catch (error) {
     console.error(`[GroupGuard:OneBot] cleanup failed: ${String(error)}`);
   }

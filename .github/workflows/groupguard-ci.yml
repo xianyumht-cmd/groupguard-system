@@ -34,6 +34,12 @@ jobs:
       - run: npm ci
       - name: Audit production dependencies for high/critical vulnerabilities
         run: npm audit --omit=dev --audit-level=high
+      - name: Sales isolation, inventory and receipt security
+        run: |
+          node --experimental-strip-types scripts/sales-extract.mjs --test
+          node --experimental-strip-types scripts/verify-sales-orders.mjs
+          node --experimental-strip-types scripts/verify-sales-device.mjs
+          node --experimental-strip-types --import ./scripts/register-ts-loader.mjs scripts/verify-sales-hosting.mjs
       - run: npm test
       - name: Run semantic TypeScript lint
         run: npx tsc -p tsconfig.lint.json --noEmit
