@@ -1,6 +1,6 @@
 # 验收记录
 
-使用隔离数据库、虚拟商品和本地 OneBot 回环。生产侧只读。真实手机只确认安装，未连接付款账户。未发布到生产。
+使用隔离数据库、虚拟商品和本地 OneBot 回环。生产侧只读。现装手机助手的两种渠道通知记录已核对。新版 APK 未覆盖安装，销售实例的真实交易由所有者另行验收。
 
 在插件目录 npm ci 后复测。运行时测试需 ws，浏览器测试需 Playwright 和 Chromium，TLS 测试需 OpenSSL。临时测试依赖可由 NODE_PATH 指向独立工具目录。
 
@@ -8,6 +8,7 @@
 npm test
 npm run build
 npx tsc -p tsconfig.lint.json --noEmit
+node --experimental-strip-types --import ./scripts/register-ts-loader.mjs scripts/verify-sales-consultation.mjs
 node --experimental-strip-types scripts/verify-sales-orders.mjs
 node --experimental-strip-types scripts/verify-sales-device.mjs
 node --experimental-strip-types --import ./scripts/register-ts-loader.mjs scripts/verify-sales-hosting.mjs

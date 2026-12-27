@@ -12,6 +12,7 @@ export const defaults = {
   from: '',
   to: '',
   mode: 'MANUAL',
+  sendQr: false,
   wechat: '',
   alipay: '',
   ai: false,

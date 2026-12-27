@@ -16,7 +16,7 @@ if (!isMainThread) {
   const { file, key, user, sku } = workerData;
   const [db, o] = connect(file, Buffer.from(key));
   try {
-    parentPort.postMessage(o.create(user, sku, 1, 'wechat', 'm'));
+    parentPort.postMessage(o.create(user, sku, 1, workerData.method, 'm'));
   } catch (e) {
     parentPort.postMessage({ error: e.message });
   } finally {
@@ -31,10 +31,10 @@ if (!isMainThread) {
   const product = (id, opts = {}) =>
     admin('product', { id, name: id, price: 300, minPrice: 295, discount: 5, enabled: true, ...opts });
   const stock = (sku, text) => admin('import', { sku, text });
-  const race = (user, sku) =>
+  const race = (user, sku, method = 'wechat') =>
     new Promise((resolve, reject) => {
       let result;
-      const worker = new Worker(new URL(import.meta.url), { workerData: { file, key, user, sku } });
+      const worker = new Worker(new URL(import.meta.url), { workerData: { file, key, user, sku, method } });
       worker.on('message', (r) => (result = r));
       worker.on('error', reject);
       worker.on('exit', (code) => (code ? reject(Error('worker')) : resolve(result)));
@@ -165,6 +165,88 @@ if (!isMainThread) {
     });
     assert.equal(sends, 0);
     assert.equal(o.mine('5')[0].status, 'MANUAL_REVIEW');
+    // Reopen a pre-dual-channel database with existing sales and inventory.
+    db.exec('ALTER TABLE so_order DROP COLUMN paidChannel');
+    db.close();
+    [db, o] = connect(file, key);
+    assert.equal(o.mine('5')[0].paidChannel, 'wechat');
+    assert.equal(o.mine('6')[0].paidChannel, null);
+    const fixedPrice = { price: 499, minPrice: 499, discount: 0 };
+    product('single', { ...fixedPrice, channels: ['wechat'] });
+    assert.throws(() => o.create('8', 'single', 1, 'any', '8'), /渠道/);
+    product('dual', fixedPrice);
+    stock('dual', 'dual-a\ndual-b\ndual-c\ndual-d');
+    const dual = o.create('8', 'dual', 1, 'any', '8');
+    assert.equal(dual.paidChannel, null);
+    assert.equal(dual.channel, 'any');
+    for (const method of ['wechat', 'alipay', 'any']) {
+      assert.throws(() => o.create('9', 'dual', 1, method, '9'), /同额/);
+    }
+    const dualEvent = { amount: 499, time: Date.now(), eventId: 'dual', channel: 'alipay' };
+    assert.throws(() => admin('notify', { ...dualEvent, channel: 'any' }), /渠道/);
+    assert.equal(admin('notify', dualEvent).orderId, dual.id);
+    assert.equal(admin('notify', { ...dualEvent, eventId: 'dual-w', channel: 'wechat' }).orderId, dual.id);
+    const dualPayment = { id: dual.id, amount: 499, reference: 'dual-receipt' };
+    assert.throws(() => admin('confirm', dualPayment), /渠道/);
+    assert.throws(() => admin('confirm', { ...dualPayment, channel: 'any' }), /渠道/);
+    assert.equal(o.mine('8')[0].status, 'PAYMENT_PENDING_REVIEW');
+    await o.deliver(async () => { sends++; return 'unexpected'; });
+    assert.equal(sends, 0);
+    admin('confirm', { ...dualPayment, channel: 'alipay' });
+    assert.throws(() => admin('confirm', { ...dualPayment, channel: 'wechat' }), /渠道/);
+    assert.match(admin('payments').find((x) => x.eventId === 'dual-w').status, /渠道不符/);
+    db.close();
+    [db, o] = connect(file, key);
+    assert.equal(admin('orders', { q: dual.id })[0].paidChannel, 'alipay');
+    assert.equal(o.mine('8')[0].channel, 'any');
+    await o.deliver(async (to, body) => {
+      sends++;
+      return to === '8' && body.includes('dual-a') ? 'ok' : '';
+    });
+    assert.equal(sends, 1);
+    assert.equal(o.mine('8')[0].status, 'DELIVERED');
+    assert.throws(() => o.create('9', 'dual', 1, 'wechat', '9'), /同额/);
+    const oldTime = Date.now() - 3600000;
+    db.prepare('UPDATE so_order SET created=?,expires=? WHERE id=?').run(oldTime - 5000, oldTime, dual.id);
+    const active = o.create('9', 'dual', 1, 'wechat', '9');
+    assert.throws(() => o.create('10', 'dual', 1, 'any', '10'), /同额/);
+    assert.throws(() => admin('confirm', { ...dualPayment, id: active.id, channel: 'alipay' }), /渠道/);
+    const delayed = { ...dualEvent, eventId: 'delayed', channel: 'wechat', time: oldTime + 500 };
+    assert.equal(admin('notify', delayed).orderId, dual.id);
+    assert.equal(o.mine('9')[0].status, 'AWAITING_PAYMENT');
+    // Legacy data with overlapping windows must never auto-select one order.
+    db.prepare('UPDATE so_order SET expires=? WHERE id=?').run(Date.now() + 5000, dual.id);
+    const ambiguous = admin('notify', { ...delayed, eventId: 'ambiguous', time: Date.now() });
+    assert.equal(ambiguous.orderId, null);
+    assert.match(ambiguous.status, /多笔候选/);
+    assert.equal(o.mine('9')[0].status, 'PAYMENT_PENDING_REVIEW');
+    product('race', { price: 800, minPrice: 800, discount: 0 });
+    stock('race', 'race-a\nrace-b');
+    const collision = await Promise.all([race('11', 'race', 'alipay'), race('12', 'race', 'any')]);
+    assert.equal(collision.filter((x) => x.id).length, 1);
+    assert.ok(collision.some((x) => x.error?.includes('同额')));
+    assert.equal(o.catalog().find((p) => p.id === 'race').stock, 1);
+    const before = admin('report');
+    assert.equal(before.testPaid, 0);
+    db.exec("UPDATE so_order SET snapshot=json_remove(snapshot,'$.test'); UPDATE so_product SET data=json_remove(data,'$.test')");
+    assert.deepEqual(admin('report'), before);
+    assert.equal(admin('products').find((p) => p.id === 'dual').test, false);
+    assert.equal(admin('orders', { q: dual.id })[0].test, false);
+    assert.throws(() => product('sandbox', { test: 'true' }), /布尔/);
+    product('sandbox', { test: true, price: 1234 });
+    stock('sandbox', 'isolated-test');
+    const sample = o.create('13', 'sandbox', 1, 'wechat', 'sample');
+    product('sandbox', { test: false, price: 1234 });
+    db.close();
+    [db, o] = connect(file, key);
+    assert.equal(admin('orders', { q: sample.id })[0].test, true);
+    assert.deepEqual(admin('report'), before);
+    admin('confirm', { id: sample.id, amount: sample.amount, reference: 'sample-only' });
+    await o.deliver(async () => 'test');
+    assert.equal(o.mine('13')[0].status, 'DELIVERED');
+    assert.deepEqual(admin('report'), { ...before, testPaid: 1, testAmount: sample.amount });
+    admin('refund', { id: sample.id });
+    assert.deepEqual(admin('report'), before);
     const broken = new DatabaseSync(':memory:');
     broken.exec('CREATE TABLE so_order (id TEXT PRIMARY KEY)');
     assert.throws(() => new Orders(broken, key, '10000'));

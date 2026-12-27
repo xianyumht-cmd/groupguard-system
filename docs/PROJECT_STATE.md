@@ -126,4 +126,4 @@ Do not resume broad audit mode unless new current-main evidence justifies it.
 
 ## Sales hosting
 
-Sales hosting candidate on feat/sales-hosting is disabled by default. See sales/IMPLEMENTATION_STATUS.md for the rollout gates. No sales deployment.
+PR #104 adds opt-in sales hosting. An isolated instance exists. The dual-channel update keeps reception off for owner acceptance. See sales/IMPLEMENTATION_STATUS.md.

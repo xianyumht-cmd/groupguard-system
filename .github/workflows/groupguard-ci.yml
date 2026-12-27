@@ -37,6 +37,7 @@ jobs:
       - name: Sales isolation, inventory and receipt security
         run: |
           node --experimental-strip-types scripts/sales-extract.mjs --test
+          node --experimental-strip-types --import ./scripts/register-ts-loader.mjs scripts/verify-sales-consultation.mjs
           node --experimental-strip-types scripts/verify-sales-orders.mjs
           node --experimental-strip-types scripts/verify-sales-device.mjs
           node --experimental-strip-types --import ./scripts/register-ts-loader.mjs scripts/verify-sales-hosting.mjs

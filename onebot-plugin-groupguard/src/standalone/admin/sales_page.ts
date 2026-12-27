@@ -24,6 +24,8 @@ export function renderSalesPage(): string {
 #sales .danger{background:#ae3038;color:white}
 #sales small{opacity:.85;line-height:1.65}
 #sales #notice:not(:empty){display:block;padding:10px;background:#538ce915;border-radius:8px}
+#sales .conflict:not(:empty){padding:12px;border-left:4px solid #c88722;background:#d994151a;border-radius:6px}
+#sales .sale-actions label{max-width:100%}
 #sales .auth{max-width:430px;margin:7vh auto}
 #sales h2,#sales h3{margin:16px 0 10px}
 #sales button{cursor:pointer}
@@ -37,7 +39,7 @@ const tabs=['营业概览','托管控制','商品管理','卡密库存','订单�
 const statuses={AWAITING_PAYMENT:'待支付',PAYMENT_PENDING_REVIEW:'待核账',PAID:'已付款',FULFILLING:'发货中',DELIVERED:'已交付',MANUAL_REVIEW:'待人工',EXPIRED:'已过期',CANCELLED:'已取消',REFUNDED:'已退款',AVAILABLE:'可用',DISABLED:'已停用',RESERVED:'已锁定',SOLD:'已售',REVIEW_REQUIRED:'待复核'}
 const money=n=>n==null?'—':'¥'+Math.trunc(n/100)+'.'+String(n%100).padStart(2,'0')
 const date=n=>n?new Date(n).toLocaleString('zh-CN',{hour12:false}):'—'
-const channel=c=>({wechat:'微信',alipay:'支付宝'}[c]||c)
+const channel=c=>({wechat:'微信',alipay:'支付宝',any:'微信或支付宝'}[c]||c)
 let dirty=false,token='',tab=0,busy=false,page=1,query='',status='',sku='',timer
 function add(parent,tag,text,cls){
  const n=document.createElement(tag)
@@ -138,7 +140,7 @@ async function show(){
  const p=add(host,'div')
  add(p,'h2',tabs[tab])
  const save=v=>change('save',v,'确认更新当前实例配置？')
- const diagnostic=()=>numbers(p,{'QQ 连接':h.qq?'在线':'离线','收款助手':h.device?'在线':'离线','AI 上次请求':h.ai?'成功':'未成功或未调用','数据存储':h.storage?'可用':'未就绪','DeepSeek 密钥':h.key?'已配置':'未配置'})
+ const diagnostic=()=>numbers(p,{'QQ 连接':h.qq?'在线':'离线','二合一码文件':h.qr?'可用':'未就绪','收款助手':h.device?'在线':'离线','AI 上次请求':h.ai?'成功':'未成功或未调用','数据存储':h.storage?'可用':'未就绪','DeepSeek 密钥':h.key?'已配置':'未配置'})
  if(tab===0||tab===11){
   const r=await api('report',{since:state.since})
   add(p,'small','本次开始时间 '+date(state.since)+' · 仅计入已核实的成交')
@@ -146,6 +148,10 @@ async function show(){
   if(tab===0){if(!state.enabled&&state.summary)add(p,'p','停止时营业额 '+money(state.summary.session)+' · 结束于 '+date(state.summary.end));add(p,'h3','运行检查');diagnostic()}
   else{
    numbers(p,{'咨询人数':s.customers,'订单总数':r.created,'已成交':r.paid,'已取消':r.cancelled,'订单转化率':r.created?(r.paid/r.created*100).toFixed(1)+'%':'—','已交付':r.delivered,'交付率':r.paid?(r.delivered/r.paid*100).toFixed(1)+'%':'—','异常订单':r.review,'今日 AI 请求':s.calls,'今日 Token 用量':s.tokens,'预算预留（Token）':s.reserved})
+   add(p,'h3','测试成交')
+   add(p,'small','测试订单单独统计，不计入正式营业额。')
+   numbers(p,{'测试成交单数':r.testPaid,'测试成交金额':money(r.testAmount)})
+   add(p,'h3','正式商品销量')
    table(p,['商品','销量','销售额'],r.sales,x=>[x.sku,x.qty,money(x.amount)])
   }
   const products=await api('products')
@@ -159,20 +165,30 @@ async function show(){
 
  if(tab===2||tab===7){
   const product=tab===2,data=await api(product?'products':'knowledge')
+  const normalize=q=>String(q||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,'').replace(/[。.!?]+$/u,'')
+  const phrases=x=>[...new Set([x.question,...(x.aliases||[])].map(normalize).filter(Boolean))]
+  const index=new Map()
+  if(!product)for(const x of data)for(const q of phrases(x)){
+   if(!index.has(q))index.set(q,[])
+   index.get(q).push(x)
+  }
+  const clashes=x=>phrases(x).filter(q=>index.get(q)?.some(other=>other.id!==x.id))
+  const conflicts=[...index].filter(([,items])=>items.length>1)
   const editor=add(p,'details')
   const caption=add(editor,'summary',product?'新增商品':'新增知识')
   const box=add(editor,'div')
   function edit(x){
    box.replaceChildren()
    const spec=product?[
-    ['id','商品 ID','text',true],['name','名称','text',true],['category','分类'],['aliases','别名','list'],['price','标准售价（分）','number',true],['minPrice','最低价（分）','number',true],['negotiable','允许议价','bool'],['discount','最大优惠（分）','number'],['duration','使用期限'],['platform','适用平台'],['image','商品图片地址','url'],['download','下载地址','url'],['parts','套餐内商品 ID（单品留空）','list'],['limit','每人限购数量（0 不限）','number'],['threshold','库存预警线','number'],['enabled','上架销售','bool'],['description','商品描述','area'],['intro','AI 可见介绍','area'],['tutorial','安装教程','area'],['usage','使用说明','area'],['afterSale','售后政策','area'],['template','发货模板，使用 {cards} 插入卡密','area']
+    ['id','商品 ID','text',true],['name','名称','text',true],['category','分类'],['aliases','别名','list'],['price','标准售价（分）','number',true],['minPrice','最低价（分）','number',true],['negotiable','允许议价','bool'],['discount','最大优惠（分）','number'],['duration','使用期限'],['platform','适用平台'],['image','商品图片地址','url'],['download','下载地址','url'],['parts','套餐内商品 ID（单品留空）','list'],['limit','每人限购数量（0 不限）','number'],['threshold','库存预警线','number'],['enabled','上架销售','bool'],['test','测试商品（单独统计）','bool'],['description','商品描述','area'],['intro','AI 可见介绍','area'],['tutorial','安装教程','area'],['usage','使用说明','area'],['afterSale','售后政策','area'],['template','发货模板，使用 {cards} 插入卡密','area']
    ]:[['title','标题','text',true],['question','标准问题','text',true],['aliases','相似问题','list'],['sku','关联商品 ID'],['category','分类'],['source','来源'],['version','适用版本'],['priority','优先级','number'],['enabled','审核通过并启用','bool'],['answer','标准答案','area',true]]
-   const f=form(box,spec,x,'保存',v=>{
+   const f=form(box,spec,{test:false,...x},'保存',v=>{
     if(product){
      v.channels=Array.from(f.querySelectorAll('input[value=wechat]:checked,input[value=alipay]:checked')).map(i=>i.value)
      if(!v.channels.length)throw Error('请至少选择一种付款方式')
      if(v.price<=0||v.minPrice<=0||v.minPrice>v.price||v.discount>v.price-v.minPrice)throw Error('请检查售价、最低价和优惠范围')
     }else if(x.id)v.id=x.id
+    if(product&&v.test)return change('product',v,'确认保存为测试商品？订单金额将单独统计。请仅使用测试库存。')
     return change(product?'product':'article',v,v.enabled?'确认启用并向客户提供此内容？':'确认保存此内容？')
    })
    if(product){
@@ -183,7 +199,17 @@ async function show(){
      box.type='checkbox';box.checked=x.channels.includes(c);box.value=c
     }
    }
-   if(x.id)btn(f,'取消编辑',()=>{reset();editor.open=false})
+   if(!product){
+    const warning=add(box,'p','','conflict')
+    warning.setAttribute('role','status');f.before(warning)
+    const check=()=>{
+     const terms=clashes({id:x.id,question:f.elements.namedItem('question').value,aliases:f.elements.namedItem('aliases').value.split(/[,，\n]/)})
+     const matches=new Set(terms.flatMap(q=>index.get(q)).filter(item=>item.id!==x.id))
+     warning.textContent=matches.size?'问法冲突 · '+[...matches].slice(0,6).map(item=>item.title||item.question).join('、')+'。请核对已有答案，避免重复启用。':''
+    }
+    f.addEventListener('input',check);check()
+   }
+   if(x.id)btn(f,'取消编辑',()=>{dirty=false;reset();editor.open=false})
   }
   function reset(){caption.textContent=product?'新增商品':'新增知识';edit({channels:['wechat','alipay'],enabled:false,negotiable:false,template:'{cards}'})}
   reset()
@@ -192,12 +218,27 @@ async function show(){
    add(dl,'small','仅导入已脱敏销售问答，每行用制表符分隔问题和答案，审核后方可启用。')
    form(dl,[['text','问答文本','area',true]],{},'提交待审核',async v=>{const result=await api('learn',v);await show();return '新增 '+result.added+' 条候选知识'})
   }
-  const search=add(row(p),'input');search.type='search';search.placeholder=product?'搜索商品 ID、名称或别名':'搜索问题、标题或商品'
+  const search=add(row(p),'input');search.type='search';search.placeholder=product?'搜索商品 ID、名称或别名':'搜索标准问题、相似问题、标题或商品'
+  let conflictFilter
+  if(!product){
+   const line=row(p)
+   add(line,'small',conflicts.length?'发现 '+conflicts.length+' 个跨条目重复问法，包含待审核知识。':'未发现跨条目重复问法。')
+   if(conflicts.length){
+    conflictFilter=add(add(line,'label','查找问法冲突'),'select')
+    add(conflictFilter,'option','全部知识').value=''
+    add(conflictFilter,'option','仅显示冲突条目').value='all'
+    conflicts.forEach(([q,items],i)=>{add(conflictFilter,'option',q+' · '+items.length+' 条').value=String(i)})
+    conflictFilter.onchange=()=>{page=1;search.value='';list()}
+   }
+  }
   const grid=add(p,'div')
   function list(){
    grid.replaceChildren()
-   const rows=data.filter(x=>[x.id,x.name,x.title,x.question,x.aliases,x.sku].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))
-   table(grid,product?['编号','名称','售价','库存','状态']:['标题','问题','商品','审核'],rows.slice((page-1)*30,page*30),x=>product?[x.id,x.name,money(x.price),x.stock,x.enabled?'在售':'下架']:[x.title,x.question,x.sku,x.enabled?'已启用':'未启用'],(bar,x)=>{
+   const filter=conflictFilter?.value
+   const source=!filter?data:filter==='all'?data.filter(x=>clashes(x).length):conflicts[Number(filter)][1]
+   const needle=normalize(search.value)
+   const rows=needle?source.filter(x=>[x.id,x.name,x.title,x.question,...(x.aliases||[]),x.sku].some(v=>normalize(v).includes(needle))):source
+   table(grid,product?['编号','名称','售价','库存','状态']:['标题','问题','相似问题','重复问法','商品','审核'],rows.slice((page-1)*30,page*30),x=>product?[x.id,(x.test?'【测试商品】':'')+x.name,money(x.price),x.stock,x.enabled?'在售':'下架']:[x.title,x.question,x.aliases.join('、')||'—',clashes(x).join('、')||'—',x.sku,x.enabled?'已启用':'未启用'],(bar,x)=>{
     btn(bar,'编辑',()=>{if(!discard())return;caption.textContent=product?'编辑商品':'审核知识';edit(x);editor.open=true;editor.scrollIntoView()})
     if(product)btn(bar,'库存',()=>{sku=x.id;tab=3;page=1;return show()})
    })
@@ -247,16 +288,24 @@ async function show(){
   for(const k of ['AVAILABLE','DISABLED','RESERVED','SOLD','REVIEW_REQUIRED'])delete filters[k]
   form(p,[['q','完整订单号、商品 ID 或客户 QQ'],['status','订单状态',filters]],{q:query,status},'筛选订单',v=>{query=v.q;status=v.status;page=1;return show()})
   const orders=await api('orders',{page,q:query,status})
-  table(p,['订单号 / 时间','客户 QQ','商品','应付','渠道','进度','备注 / 原因'],orders,x=>[x.id+' · '+date(x.created),x.user,x.name+' × '+x.qty,money(x.amount),channel(x.channel),statuses[x.status]||x.status,[x.note,x.reason].filter(Boolean).join(' / ')],(b,x)=>{
+  const reconciliation=add(p,'div')
+  table(p,['订单号 / 时间','客户 QQ','商品','应付','渠道','进度','备注 / 原因'],orders,x=>[x.id+' · '+date(x.created),x.user,(x.test?'【测试订单】':'')+x.name+' × '+x.qty,money(x.amount),x.paidChannel?'实收 · '+channel(x.paidChannel):channel(x.channel),statuses[x.status]||x.status,[x.note,x.reason].filter(Boolean).join(' / ')],(b,x)=>{
    const id=x.id
    if(['AWAITING_PAYMENT','PAYMENT_PENDING_REVIEW'].includes(x.status)){
     btn(b,'核账',()=>{
-     const reference=prompt('请核对官方账单后填写真实支付流水号。通知和聊天截图不能证明到账。')?.trim()
-     if(!reference)return
-     const amount=prompt('请输入账单实收金额（整数分）')
-     if(amount===null)return
-     if(!/^\d+$/.test(amount)||Number(amount)!==x.amount)throw Error('金额不符，无法确认')
-     return change('confirm',{id,amount:Number(amount),reference},'确认订单 '+id+' 已实际收到 '+money(x.amount)+'？确认后将安排发货。')
+     if(!discard())return
+     dirty=false;reconciliation.replaceChildren()
+     add(reconciliation,'h3','核对到账 · '+(x.test?'【测试订单】':'')+x.name+' × '+x.qty)
+     add(reconciliation,'p',id+' · 客户 '+x.user+' · 应付 '+money(x.amount))
+     add(reconciliation,'small','请根据官方账单选择实际收款渠道，并填写流水号与实收金额。通知和聊天截图不能证明到账。')
+     const methods=x.channel==='any'?{'':'请选择实际收款渠道',wechat:'微信',alipay:'支付宝'}:{[x.channel]:channel(x.channel)}
+     const verify=form(reconciliation,[['channel','实际收款渠道',methods,true],['reference','账单流水号','text',true],['amount','实收金额（分）','number',true]],{},'确认到账',v=>{
+      if(!v.reference||!['wechat','alipay'].includes(v.channel))throw Error('请核对收款渠道和流水号')
+      if(v.amount!==x.amount)throw Error('金额不符，无法确认')
+      return change('confirm',{id,...v},(x.test?'确认测试订单 ':'确认订单 ')+id+' 已通过'+channel(v.channel)+'实际收到 '+money(x.amount)+'？确认后将安排发货。')
+     })
+     btn(verify,'取消核账',()=>{dirty=false;reconciliation.replaceChildren()})
+     reconciliation.scrollIntoView({block:'nearest'})
     })
     btn(b,'释放',()=>change('reject',{id},'已核实未到账并释放库存？'),'danger')
    }
@@ -299,7 +348,9 @@ async function show(){
  }
  if(tab===8){
   add(p,'small','收款通知仅供核对。请在官方账单中确认实际到账后，再到订单管理核账。')
-  form(p,[['mode','核验方式',{MANUAL:'人工核账',ASSISTED:'通知辅助核账'}],['wechat','微信收款指引','area'],['alipay','支付宝收款指引','area']],c,'保存收款设置',save)
+  numbers(p,{'二合一码文件':h.qr?'可用':'未就绪'})
+  add(p,'small','开启后，仅限微信和支付宝任选的订单自动私聊发送二合一码。指定渠道、未配置图片或文件不可用时，仅发送文字收款指引。文件状态以本次实例启动时的校验结果为准。')
+  form(p,[['sendQr','自动发送二合一码','bool'],['mode','核验方式',{MANUAL:'人工核账',ASSISTED:'通知辅助核账'}],['wechat','微信收款指引','area'],['alipay','支付宝收款指引','area']],{...c,sendQr:c.sendQr===true},'保存收款设置',save)
   table(p,['时间','渠道','金额','事件编号','关联订单','状态'],await api('payments'),x=>[date(x.time),channel(x.channel),money(x.amount),x.eventId,x.orderId,statuses[x.status]||x.status])
  }
  if(tab===9){

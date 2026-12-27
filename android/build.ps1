@@ -1,4 +1,4 @@
-param([string]$SDK="$env:LOCALAPPDATA\Android\Sdk")
+param([string]$SDK="$env:LOCALAPPDATA\Android\Sdk", [string]$CompatibilityJar)
 $ErrorActionPreference="Stop"
 function Invoke-Checked($program) {
   & $program @args
@@ -18,12 +18,34 @@ try {
   Invoke-Checked "$bt\aapt2.exe" link -I $lib --manifest AndroidManifest.xml -o "$out\base.apk"
   Invoke-Checked jar uf "$out\base.apk" -C $out classes.dex
   Invoke-Checked "$bt\zipalign.exe" -f 4 "$out\base.apk" "$out\aligned.apk"
-  $ks=Join-Path $PSScriptRoot 'build\diagnostic.jks'
-  if (!(Test-Path $ks)) {
-    Invoke-Checked keytool -genkeypair -keystore $ks -alias diagnostic -keyalg RSA -keysize 3072 -validity 3650 -storepass android -keypass android -dname "CN=GroupGuard Diagnostic"
+  if ($CompatibilityJar) {
+    # Treat the jar strictly as an archive. Only Android SDK apksigner runs.
+    if ((Get-FileHash -LiteralPath $CompatibilityJar).Hash -ne 'E1299FD6FCF4DA527DD53735B56127E8EA922A321128123B9C32D619BBA1D835') {
+      throw 'Unexpected compatibility archive'
+    }
+    $ks=Join-Path $out 'debug.keystore'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $CompatibilityJar).Path)
+    try {
+      [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('debug.keystore'),$ks)
+    } finally { $archive.Dispose() }
+    $apk=Join-Path $out 'GroupGuard-Receipt-0.2-compat.apk'
+  } else {
+    $ks=Join-Path $PSScriptRoot 'build\diagnostic.jks'
+    if (!(Test-Path $ks)) {
+      Invoke-Checked keytool -genkeypair -keystore $ks -alias diagnostic -keyalg RSA -keysize 3072 -validity 3650 -storepass android -keypass android -dname "CN=GroupGuard Diagnostic"
+    }
+    $apk=Join-Path $out 'GroupGuard-Receipt-0.2-diagnostic.apk'
   }
-  $apk=Join-Path $PSScriptRoot 'build\GroupGuard-Receipt.apk'
-  Invoke-Checked "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:android --out $apk "$out\aligned.apk"
-  Invoke-Checked "$bt\apksigner.bat" verify --verbose $apk
-  Get-FileHash $apk
+  try {
+    Invoke-Checked "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:android --out $apk "$out\aligned.apk"
+  } finally {
+    if ($CompatibilityJar) { Remove-Item -LiteralPath $ks }
+  }
+  $verified=Invoke-Checked "$bt\apksigner.bat" verify --verbose --print-certs $apk
+  if ($CompatibilityJar -and !($verified -match '^Signer #1 certificate SHA-256 digest: 1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953$')) {
+    throw 'Installed app certificate mismatch'
+  }
+  $verified | Select-String 'using v[23] scheme|certificate SHA-256'
+  Get-FileHash $apk | Format-List Hash,Path
 }finally{Pop-Location}

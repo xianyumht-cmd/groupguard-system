@@ -27,7 +27,11 @@ function channel(s: string) {
   check(s === 'wechat' || s === 'alipay', '付款渠道无效');
   return s;
 }
-const columns = 'id,user,sku,name,qty,channel,amount,standard,created,expires,status';
+const initialColumns = 'id,user,sku,name,qty,channel,amount,standard,created,expires,status';
+const columns = initialColumns + ',paidChannel';
+// Only an explicit JSON boolean true is a test. Historical snapshots have no such field.
+const testFlag = "(json_type(snapshot,'$.test') IS 'true')";
+const cooldown = 30 * 60000;
 const pending = "('AWAITING_PAYMENT','PAYMENT_PENDING_REVIEW')";
 const day = 86400000;
 type Row = Record<string, any>;
@@ -79,6 +83,7 @@ export class Orders {
         CREATE INDEX IF NOT EXISTS so_recent ON so_order(created);
         CREATE TABLE IF NOT EXISTS so_payment (eventId TEXT PRIMARY KEY, time INTEGER, channel TEXT, amount INTEGER, orderId TEXT, status TEXT);
         CREATE INDEX IF NOT EXISTS so_events ON so_payment(time);
+        CREATE INDEX IF NOT EXISTS so_payment_order ON so_payment(orderId);
         CREATE TABLE IF NOT EXISTS so_audit (time INTEGER, action TEXT, target TEXT);
         CREATE INDEX IF NOT EXISTS so_log ON so_audit(time);
       `);
@@ -88,6 +93,13 @@ export class Orders {
         this.get('SELECT * FROM so_identity ORDER BY version DESC LIMIT 1')?.proof === proof,
         '实例、版本或库存密钥不匹配',
       );
+      // Keep the quoted channel immutable for retries and both cooldown windows.
+      if (!this.get("SELECT 1 FROM pragma_table_info('so_order') WHERE name='paidChannel'")) {
+        db.exec(`
+          ALTER TABLE so_order ADD COLUMN paidChannel TEXT CHECK (paidChannel IN ('wechat','alipay'));
+          UPDATE so_order SET paidChannel=channel WHERE paidAt IS NOT NULL AND channel IN ('wechat','alipay');
+        `);
+      }
       this.run(
         "UPDATE so_order SET status='MANUAL_REVIEW',reason='发货时中断，请核对后补发' WHERE status='FULFILLING'",
       );
@@ -136,10 +148,11 @@ export class Orders {
   private product(id: string): Row {
     const row = this.get('SELECT data FROM so_product WHERE id=?', value(id));
     check(row, '商品不存在');
-    return JSON.parse(row.data);
+    return { test: false, ...JSON.parse(row.data) };
   }
   private save(p: Row) {
     const id = value(p.id, 48);
+    check(p.test === undefined || typeof p.test === 'boolean', '测试标记必须是布尔值');
     check(/^[\p{L}\p{N}_-]+$/u.test(id), '商品编号格式错误');
     const price = integer(p.price, 1);
     const minPrice = integer(p.minPrice ?? price, 1, price);
@@ -169,6 +182,7 @@ export class Orders {
       channels,
       aliases: list(p.aliases ?? []),
       enabled: p.enabled === true,
+      test: p.test === true,
       negotiable: p.negotiable === true,
       threshold: integer(p.threshold ?? 0),
       limit: integer(p.limit ?? 0),
@@ -211,6 +225,7 @@ export class Orders {
     return this.all('SELECT data FROM so_product ORDER BY id LIMIT 500').map((row) => {
       const p = JSON.parse(row.data);
       return {
+        test: false,
         ...p,
         stock: Math.min(...Array.from(this.needs(p), ([id, n]) => Math.floor((stock.get(id) ?? 0) / n))),
       };
@@ -234,6 +249,7 @@ export class Orders {
           usage,
           platform,
           duration,
+          test,
           intro,
         }) => ({
           id,
@@ -249,6 +265,7 @@ export class Orders {
           usage,
           platform,
           duration,
+          test,
           intro,
         }),
       );
@@ -290,7 +307,7 @@ export class Orders {
     value(user);
     value(messageId, 160);
     integer(qty, 1, 10);
-    channel(method);
+    const methods = method === 'any' ? ['wechat', 'alipay'] : [channel(method)];
     return this.tx(() => {
       const replay =
         this.get('SELECT ' + columns + ' FROM so_order WHERE user=? AND message=?', user, messageId) ??
@@ -303,7 +320,7 @@ export class Orders {
         );
       if (replay) return replay;
       const item = this.product(sku);
-      check(item.enabled && item.channels.includes(method), '商品或渠道不可用');
+      check(item.enabled && methods.every((m) => item.channels.includes(m)), '商品或渠道不可用');
       integer(item.price * qty, 1);
       const previous = this.get(
         'SELECT ' + columns + ' FROM so_order WHERE user=? AND status IN ' + pending + ' LIMIT 1',
@@ -343,12 +360,13 @@ export class Orders {
         const candidate = item.price * qty - ((start + n) % (item.discount + 1));
         if (
           !this.get(
-            'SELECT 1 FROM so_order WHERE channel=? AND amount=? AND (expires>? OR status IN ' +
+            "SELECT 1 FROM so_order WHERE channel IN ('any',?,?) AND amount=? AND (expires>? OR status IN " +
               pending +
               ') LIMIT 1',
-            method,
+            methods[0],
+            methods[1] ?? methods[0],
             candidate,
-            now - 30 * 60000,
+            now - cooldown,
           )
         ) {
           amount = candidate;
@@ -358,7 +376,7 @@ export class Orders {
       check(amount, '当前同额订单较多，请换付款渠道或稍后再试');
       this.run(
         'INSERT INTO so_order(' +
-          columns +
+          initialColumns +
           ",message,snapshot,self) VALUES(?,?,?,?,?,?,?,?,?,?,'AWAITING_PAYMENT',?,?,?)",
         id,
         user,
@@ -441,18 +459,20 @@ export class Orders {
     const amount = integer(p.amount, 1, 1e9);
     // Include the cooldown period. A delayed notification may arrive after release:
     // link it for reconciliation only, never reclaim cards held by another order.
-    const matches = this.all(
-      `SELECT id,expires,status FROM so_order WHERE channel=? AND amount=? AND created<=? AND expires>=?
-      LIMIT 2`,
-      method,
-      amount,
-      t,
-      t - 30 * 60000,
-    );
+    const window = "channel IN (?, 'any') AND amount=? AND created<=? AND expires>?";
+    const params = [method, amount, t, t - cooldown];
+    const matches = this.all('SELECT id,expires,status FROM so_order WHERE ' + window + ' LIMIT 2', ...params);
     const order = matches.length === 1 ? matches[0] : undefined;
     let status = '未匹配';
-    if (order && ['AWAITING_PAYMENT', 'PAYMENT_PENDING_REVIEW'].includes(order.status)) {
-      status = order.expires < t ? '逾期待复核' : '待核账';
+    if (matches.length > 1) {
+      status = '多笔候选，请人工复查';
+      this.run(
+        "UPDATE so_order SET status='PAYMENT_PENDING_REVIEW',reason=? WHERE " + window + ' AND status IN ' + pending,
+        status,
+        ...params,
+      );
+    } else if (order && ['AWAITING_PAYMENT', 'PAYMENT_PENDING_REVIEW'].includes(order.status)) {
+      status = order.expires <= t ? '逾期待复核' : '待核账';
       this.review(order.id, status + '，请核实账单');
     } else if (order) {
       status = '订单已关闭或已核销，请人工复查';
@@ -466,7 +486,7 @@ export class Orders {
       order?.id ?? null,
       status,
     );
-    this.log('收款通知', order?.id ?? '未匹配');
+    this.log('收款通知', order?.id ?? status);
     return this.get('SELECT * FROM so_payment WHERE eventId=?', event)!;
   }
   private review(id: string, reason: string) {
@@ -485,6 +505,9 @@ export class Orders {
   }
   private confirm(p: Row) {
     const o = this.order(p.id);
+    const actual = channel(p.channel === undefined ? o.channel : p.channel);
+    check(o.channel === 'any' || o.channel === actual, '到账渠道与订单不符');
+    check(!o.paidChannel || o.paidChannel === actual, '已核销渠道不符');
     const ref = this.digest('reference:' + value(p.reference, 128).normalize('NFKC').toUpperCase());
     integer(p.amount, 1, 1e9);
     if (o.reference === ref && o.amount === p.amount) return { status: o.status };
@@ -500,12 +523,17 @@ export class Orders {
     this.verifyCards(o, 'RESERVED');
     this.run("UPDATE so_card SET status='SOLD' WHERE orderId=?", o.id);
     this.run(
-      "UPDATE so_order SET status='PAID',reason='',reference=?,paidAt=? WHERE id=?",
+      "UPDATE so_order SET status='PAID',reason='',reference=?,paidAt=?,paidChannel=? WHERE id=?",
       ref,
       Date.now(),
+      actual,
       o.id,
     );
-    this.run("UPDATE so_payment SET status='订单已人工核账' WHERE orderId=?", o.id);
+    this.run(
+      "UPDATE so_payment SET status=CASE WHEN channel=? THEN '订单已人工核账' ELSE '渠道不符，请人工复查' END WHERE orderId=?",
+      actual,
+      o.id,
+    );
     this.log('人工确认到账', o.id);
     return { status: 'PAID' };
   }
@@ -555,8 +583,12 @@ export class Orders {
     const midnight = Math.floor((Date.now() + 8 * 3600000) / day) * day - 8 * 3600000;
     const totals = this.get(`SELECT count(*) created, count(*) FILTER(WHERE status='CANCELLED') cancelled,
       count(*) FILTER(WHERE status IN ('MANUAL_REVIEW','PAYMENT_PENDING_REVIEW')) review,
-      count(*) FILTER(WHERE status='DELIVERED') delivered FROM so_order`);
-    const valid = " FROM so_order WHERE paidAt IS NOT NULL AND status!='REFUNDED'";
+      count(*) FILTER(WHERE status='DELIVERED') delivered FROM so_order WHERE NOT ${testFlag}`);
+    const settled = " FROM so_order WHERE paidAt IS NOT NULL AND status!='REFUNDED'";
+    const valid = settled + ' AND NOT ' + testFlag;
+    const tests = this.get(
+      'SELECT count(*) testPaid,coalesce(sum(amount),0) testAmount' + settled + ' AND ' + testFlag,
+    );
     const paid = this.get(
       `SELECT count(*) paid,coalesce(sum(amount),0) total,
       coalesce(sum(amount) FILTER(WHERE paidAt>=?),0) today,
@@ -567,7 +599,7 @@ export class Orders {
     const sales = this.all(
       'SELECT sku,sum(qty) qty,sum(amount) amount' + valid + ' GROUP BY sku ORDER BY amount DESC',
     );
-    return { ...totals, ...paid, sales };
+    return { ...totals, ...paid, ...tests, sales };
   }
   admin(action: string, p: Row = {}): any {
     const offset = () => (integer(p.page ?? 1, 1, 1000000) - 1) * 30;
@@ -602,12 +634,12 @@ export class Orders {
         return this.all(
           'SELECT ' +
             columns +
-            ',reason,note,attempts,paidAt FROM so_order ' +
+            ',reason,note,attempts,paidAt,' + testFlag + ' AS test FROM so_order ' +
             (filter.length ? 'WHERE ' + filter.join(' AND ') : '') +
             ' ORDER BY created DESC LIMIT 30 OFFSET ?',
           ...params,
           offset(),
-        );
+        ).map((row) => ({ ...row, test: Boolean(row.test) }));
       }
     }
     return this.tx(() => {

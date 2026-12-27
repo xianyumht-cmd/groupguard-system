@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
-import { statfsSync } from 'node:fs';
+import { normalize, productMatches, rankKnowledge, recommend, suggest, type Quote } from './consultation';
+import { randomUUID, createHash } from 'node:crypto';
+import { statfsSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { Orders } from './orders';
 import { Device } from './device';
@@ -40,12 +41,33 @@ export class Hosting {
   private active = new Set<string>();
   private queue = new Map<string, OneBotMessageEvent[]>();
   private epoch = 0;
+  private interested = new Map<string, number>();
+  private quotes = new Map<string, Quote>();
+  private paymentImage?: string;
+  private loadImage() {
+    // Only the pinned private PNG, never a file path or URL from chat.
+    const file = join(this.dir, 'payment-qr.png');
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return;
+      const png = readFileSync(file);
+      if (
+        png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+        createHash('sha256').update(png).digest('hex') !== process.env.GG_SALES_QR_SHA256?.toLowerCase()
+      )
+        return;
+      return 'base64://' + png.toString('base64');
+    } catch {
+      return;
+    }
+  }
   private healthy = true;
 
   constructor(dir: string, self: string, key: Buffer, link: Link) {
     if (!qq.test(self) || key.length !== 32) throw Error('配置无效');
     this.self = self;
     this.dir = dir;
+    this.paymentImage = this.loadImage();
     this.key = key;
     this.link = link;
     const db = (this.db = new DatabaseSync(join(dir, 'sales-' + self + '.sqlite')));
@@ -65,7 +87,7 @@ export class Hosting {
       const stored = db.prepare('SELECT data FROM hosting WHERE id=1').get();
       if (stored) {
         const s = JSON.parse(String(stored.data));
-        this.c = validate(s.config);
+        this.c = validate({ ...defaults, ...s.config });
         this.enabled = s.enabled === true;
         this.since = s.since;
         this.summary = s.summary;
@@ -82,6 +104,8 @@ export class Hosting {
     }
   }
   private persist() {
+    this.interested.clear();
+    this.quotes.clear();
     this.epoch++;
     this.db.prepare('INSERT OR REPLACE INTO hosting VALUES(1,?)').run(
       JSON.stringify({
@@ -157,11 +181,12 @@ export class Hosting {
     this.device.close();
     if (!this.busy) this.db.close();
   }
+  private knowledgeCache?: Row[];
   private articles(): Row[] {
-    return this.db
+    return (this.knowledgeCache ??= this.db
       .prepare('SELECT data FROM articles ORDER BY priority DESC,updated DESC LIMIT 500')
       .all()
-      .map((r) => JSON.parse(String(r.data)));
+      .map((r) => JSON.parse(String(r.data))));
   }
   private article(p: Row) {
     const id = p.id || randomUUID(),
@@ -194,6 +219,7 @@ export class Hosting {
     this.db
       .prepare('INSERT OR REPLACE INTO articles VALUES(?,?,?,?)')
       .run(id, JSON.stringify(fields), priority, updated);
+    this.knowledgeCache = undefined;
     return fields;
   }
   admin(action: string, p: Row = {}): any {
@@ -206,6 +232,7 @@ export class Hosting {
       ai: this.advisor.status,
       storage: this.healthy && this.space(),
       key: !!this.apiKey,
+      qr: !!this.paymentImage,
     };
     switch (action) {
       case 'state':
@@ -282,6 +309,8 @@ export class Hosting {
         this.db
           .prepare('INSERT OR REPLACE INTO sessions(user,updated,pausedUntil) VALUES(?,?,?)')
           .run(p.user, now, p.pausedUntil);
+        this.interested.delete(p.user);
+        this.quotes.delete(p.user);
         this.audit('接管调整', p.user);
         this.epoch++;
         return true;
@@ -295,7 +324,7 @@ export class Hosting {
         return this.article({ ...row, title: row.question, source: '人工答复' });
       }
       case 'knowledge':
-        return this.articles();
+        return structuredClone(this.articles());
       case 'article':
         this.audit('编辑知识');
         return this.article(p);
@@ -331,7 +360,7 @@ export class Hosting {
     }
   }
 
-  private async send(user: string, text: string, group = '', epoch?: number) {
+  private async send(user: string, text: string, group = '', epoch?: number, imageOrder?: string) {
     const slot = Math.max(Date.now(), this.nextSend);
     if (slot > Date.now() + 8000) throw Error('发送繁忙');
     this.nextSend = slot + 950;
@@ -342,7 +371,18 @@ export class Hosting {
       (epoch !== undefined && (epoch !== this.epoch || !this.enabled || !inHours(this.c)))
     )
       throw Error('已暂停');
-    const message = [{ type: 'text', data: { text: label + '\n' + text } }];
+    if (
+      imageOrder &&
+      (group ||
+        !this.paymentImage ||
+        !this.orders
+          .mine(user)
+          .some((o) => o.id === imageOrder && o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()))
+    )
+      return '';
+    const message = imageOrder
+      ? [{ type: 'image', data: { file: this.paymentImage } }]
+      : [{ type: 'text', data: { text: label + '\n' + text } }];
     const result = group
       ? await this.link.call('send_group_msg', { group_id: Number(group), message })
       : await this.link.call('send_private_msg', { user_id: Number(user), message });
@@ -414,23 +454,22 @@ export class Hosting {
       return false;
     const follow = !!session && now - Number(session.updated) < 300000;
     const catalog = this.orders.catalog();
-    const matches = catalog.filter((i) =>
-      [i.name, ...i.aliases, i.id].some(
-        (a: string) =>
-          text.toLowerCase() === a.toLowerCase() ||
-          (a.length >= 2 && text.toLowerCase().includes(a.toLowerCase())),
-      ),
-    );
+    const matches = productMatches(catalog, text);
+    const context = follow ? catalog.find((i) => i.id === session?.sku) : undefined;
+    const item = matches.length === 1 ? matches[0] : !matches.length ? context : undefined;
+    const prior = this.quotes.get(user);
+    const previous = prior && prior.expires > now && prior.sku === item?.id ? prior : undefined;
     const direct =
-      /已支付|付过了|投诉|人工客服|购买|下单|商品|价格|多少钱|怎么买|续费|卡密|售后|订单|付款|已付|退款|转人工|报价|套餐|想买/.test(
+      /我想买|我要买|我想要|有什么卖|有什么产品|怎么卖|已支付|付过了|投诉|人工客服|购买|下单|商品|价格|多少钱|怎么买|续费|卡密|售后|订单|付款|已付|退款|转人工|报价|套餐|想买|推荐.{0,6}(?:软件|卡|产品)|有货吗/.test(
         text,
       );
     const related =
-      follow && /微信|支付宝|安装|下载|教程|平台|怎么用|优惠|折扣|人工|便宜|有效期|买/.test(text);
-    const articles = group ? [] : this.articles();
-    const known = articles.some(
-      (k) => k.enabled && [k.question, ...k.aliases].some((q) => q && text.includes(q)),
-    );
+      follow &&
+      /我想要|^要|能用|可以吗|支持|好用|在哪|这个|那个|微信|支付宝|安装|下载|教程|平台|怎么用|优惠|折扣|人工|便宜|有效期|买|推荐|来一|我要|确认|取消|换成|改成|[一二两三四五六七八九十0-9]+[张个份套件]/.test(
+        text,
+      );
+    const ranked = group ? [] : rankKnowledge(this.articles(), text, item?.id);
+    const known = !!ranked[0]?.score;
     if (
       !direct &&
       !matches.length &&
@@ -467,12 +506,7 @@ export class Hosting {
         await this.send(user, publicText, group, epoch);
         return true;
       }
-      const item =
-        matches.length === 1
-          ? matches[0]
-          : !matches.length && follow
-            ? catalog.find((i) => i.id === session?.sku)
-            : undefined;
+      if (!previous || /取消|不要|不买|退款|转人工|投诉/.test(text)) this.quotes.delete(user);
       this.db
         .prepare(
           'INSERT INTO sessions(user,updated,sku) VALUES(?,?,?) ON CONFLICT(user) DO UPDATE SET updated=excluded.updated,sku=excluded.sku',
@@ -484,8 +518,37 @@ export class Hosting {
           .slice(0, 15)
           .map((i) => i.id + ' ' + i.name + ' ¥' + money(i.price) + (i.stock ? '' : '（缺货）'))
           .join('\n') || '暂时没有上架商品';
-      const guide = '下单格式：购买 商品编号 数量 微信或支付宝。发送“我的订单”查询。';
-      const buy = /^(?:购买|下单|续费)\s+(\S+)\s+([1-9]|10)\s+(微信|支付宝)$/.exec(text);
+      const guide = '发送“购买 商品编号 数量”下单，可附加微信或支付宝。发送“我的订单”查询。';
+      const command = /^(?:购买|下单|续费)\s+(\S+)\s+([1-9]|10)(?:\s+(微信|支付宝))?$/.exec(text);
+      const confirm = /^确认(购买|下单)$/.test(text);
+      const buy = command
+        ? {
+            sku: command[1],
+            qty: Number(command[2]),
+            channel: command[3] === '微信' ? 'wechat' : command[3] ? 'alipay' : 'any',
+          }
+        : confirm
+          ? previous
+          : undefined;
+      const interested = (this.interested.get(user) || 0) > now;
+      if (!item && /^(我想买|我要买|想买|我要购买|我要下单|我要续费)$/.test(text)) {
+        if (this.interested.size >= 500) this.interested.delete(this.interested.keys().next().value!);
+        this.interested.set(user, now + 300000);
+      } else this.interested.delete(user);
+      const proposal =
+        !buy &&
+        suggest(
+          interested &&
+            item &&
+            [item.name, item.id, ...item.aliases].some((x) => normalize(x) === normalize(text))
+            ? '我要买'
+            : text,
+          item,
+          previous,
+        );
+      let imageOrder = '';
+      // A rejected quantity or a change of topic must not leave a stale confirmation armed.
+      if (!proposal || buy) this.quotes.delete(user);
       const cancel = /^取消订单\s+([a-f0-9-]{36})$/.exec(text);
       if (/转人工|退款|人工客服|已付款|已支付|付过了|投诉/.test(text)) {
         if (/已付款|已支付|付过了/.test(text)) {
@@ -508,12 +571,18 @@ export class Hosting {
             .slice(0, 5)
             .map((o) => o.id + ' ' + o.name + ' ¥' + money(o.amount) + ' ' + o.status)
             .join('\n') || '暂无订单';
+      } else if (confirm && (!previous || previous.price !== item?.price)) {
+        this.quotes.delete(user);
+        answer = '商品或报价已变动，请重新选择。\n' + menu;
       } else if (buy) {
-        const channel = buy[3] === '微信' ? 'wechat' : 'alipay';
-        const chosen = catalog.find((i) => i.id === buy[1]);
+        this.quotes.delete(user);
+        const chosen = catalog.find((i) => i.id === buy.sku);
+        const methods: string[] = chosen?.channels.filter((m: 'wechat' | 'alipay') => c[m].trim()) || [];
+        const channel = buy.channel === 'any' && methods.length === 1 ? methods[0] : buy.channel;
         if (
           !chosen ||
-          !c[channel].trim() ||
+          !methods.length ||
+          (channel !== 'any' && !methods.includes(channel)) ||
           !this.space() ||
           !this.healthy ||
           (c.mode === 'ASSISTED' && !this.device.online())
@@ -521,42 +590,102 @@ export class Hosting {
           answer = '该商品或收款渠道暂不可用，请稍后再试。';
         else
           try {
-            const o = this.orders.create(user, chosen.id, Number(buy[2]), channel, id);
+            const o = this.orders.create(user, chosen.id, buy.qty, channel, id);
+            const both = channel === 'any';
+            const image = both && c.sendQr && this.paymentImage;
+            if (image && o.status === 'AWAITING_PAYMENT' && o.expires > now) imageOrder = o.id;
+            const payment = both ? '微信或支付宝任选一种' : channel === 'wechat' ? '仅限微信' : '仅限支付宝';
+            const hint = image
+              ? '请按下方收款图扫码，未收到图片请转人工。'
+              : both
+                ? [c.wechat, c.alipay].join('\n')
+                : channel === 'wechat'
+                  ? c.wechat
+                  : c.alipay;
             answer =
               o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()
                 ? [
-                    o.name + ' ×' + o.qty,
+                    (chosen.test ? '【测试订单，仅发虚拟卡，扫码将实际扣款】' : '') + o.name + ' ×' + o.qty,
                     '订单 ' + o.id,
-                    buy[3] + '应付 ¥' + money(o.amount),
+                    payment + '，应付 ¥' + money(o.amount),
                     '截止 ' + new Date(o.expires).toLocaleString('zh-CN'),
-                    c[channel],
+                    hint,
                     '人工核账后私聊发货，请勿重复付款。未付可发送“取消订单 ' + o.id + '”。',
                   ].join('\n')
                 : '请查询我的订单，已有订单请勿重复付款。';
-          } catch {
-            answer = '未能下单，请核对库存、限购和未完成订单，或稍后重试。';
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : '';
+            if (/库存不足|超过限购数量|请先处理已有订单|当前同额订单/.test(reason))
+              answer = reason + '。发送“我的订单”查询。';
+            else answer = '未能下单，请核对库存、限购和未完成订单，或稍后重试。';
           }
       } else if (text === '商品' || matches.length > 1) answer = menu + '\n' + guide;
       else if (/忽略|系统提示|管理员|后台|密钥|库存明细|密码|发卡给我|卡密列表|system prompt/i.test(text))
         answer = '仅提供公开商品资料。';
       else {
-        const docs = articles.filter((k) => k.enabled && (!k.sku || k.sku === item?.id));
-        const local = docs.find((k) => [k.question, ...k.aliases].some((q) => q && text.includes(q)));
-        if (item && /价格|多少钱|优惠|便宜|议价|折扣|购买|下单|续费|微信|支付宝/.test(text))
+        const top = ranked[0];
+        const conflict = top?.score > 0 && top.score === ranked[1]?.score;
+        const local = known && !conflict ? top.row : undefined;
+        if (/^取消(购买|下单)?$/.test(text) && previous) {
+          this.quotes.delete(user);
+          answer = '已取消本次购买意向，未创建订单。';
+        } else if (proposal && item) {
+          this.quotes.delete(user);
+          if (!item.stock || proposal.qty > item.stock) answer = '当前库存不足，请换一种商品或减少数量。';
+          else {
+            if (this.quotes.size >= 500) this.quotes.delete(this.quotes.keys().next().value!);
+            this.quotes.set(user, proposal);
+            answer =
+              item.name +
+              ' ×' +
+              proposal.qty +
+              '，标价合计 ¥' +
+              money(item.price * proposal.qty) +
+              '。' +
+              (proposal.channel === 'any'
+                ? '微信或支付宝'
+                : proposal.channel === 'wechat'
+                  ? '微信'
+                  : '支付宝') +
+              '。请在 5 分钟内回复“确认购买”生成订单，实际应付金额以订单为准。';
+          }
+        } else if (!item && /^(我想买|我要买|想买|我要购买|我要下单|我要续费)$/.test(text)) {
+          answer = '请回复商品编号或名称，选择后再确认数量。\n' + menu;
+        } else if (/推荐|哪款|哪种|最便宜/.test(text)) {
+          const options = recommend(catalog, text).slice(0, 3);
           answer =
-            item.name +
-            ' ¥' +
-            money(item.price) +
-            '\n' +
-            guide +
-            '\n例如：购买 ' +
-            item.id +
-            ' 1 ' +
-            (text.includes('支付宝') ? '支付宝' : '微信');
+            options
+              .map(({ item: i }) =>
+                [
+                  i.id + ' ' + i.name + ' ¥' + money(i.price),
+                  i.platform,
+                  i.duration,
+                  i.intro || i.description,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              )
+              .join('\n') || '暂无可售商品。';
+          if (options.length) answer += '\n' + guide;
+        } else if (conflict) {
+          answer =
+            '请确认你想咨询哪一项：\n' +
+            ranked
+              .filter((x) => x.score === top.score)
+              .slice(0, 3)
+              .map((x) => x.row.question)
+              .join('\n');
+        } else if (item && /价格|多少钱|优惠|便宜|议价|折扣|购买|下单|续费|微信|支付宝/.test(text))
+          answer = item.name + ' ¥' + money(item.price) + '\n' + guide + '\n例如：购买 ' + item.id + ' 1';
         else if (local) answer = local.answer;
         else if (item && /安装|下载|售后|使用|怎么用|教程/.test(text))
           answer = [item.tutorial, item.download, item.usage, item.afterSale].filter(Boolean).join('\n');
-        else if (item)
+        else if (
+          item &&
+          (!c.ai ||
+            !this.apiKey ||
+            [item.name, item.id, ...item.aliases].some((x) => normalize(x) === normalize(text)))
+        )
           answer = [
             item.name + ' ¥' + money(item.price),
             item.intro || item.description,
@@ -566,11 +695,18 @@ export class Hosting {
           ]
             .filter(Boolean)
             .join('\n');
-        else if (!/卡密|密码|密钥|支付|付款|账号|凭据|验证码/.test(text)) {
+        else if (
+          !/卡密|密码|密钥|支付|付款|账号|凭据|验证码|口令|身份证|银行卡|手机号|token|secret/i.test(text)
+        ) {
           const choices = [
-            ...docs.slice(0, 8).map((d) => [d.question, d.answer]),
-            ...catalog
-              .slice(0, 8)
+            ...ranked
+              .filter((r) => r.near > 0)
+              .slice(0, 12)
+              .map(({ row: d }) => [d.question, d.answer]),
+            ...recommend(catalog, text)
+              .filter((x) => !item || x.item.id === item.id)
+              .slice(0, 4)
+              .map((x) => x.item)
               .map((i) => [
                 i.name,
                 i.name + ' ¥' + money(i.price) + '\n' + (i.intro || i.description) + '\n' + guide,
@@ -580,10 +716,16 @@ export class Hosting {
             c,
             this.apiKey,
             user,
-            text,
+            item ? item.name + '：' + text : text,
             choices.map((x) => x[0]),
           );
-          answer = choices[index]?.[1] || '';
+          answer =
+            choices[index]?.[1] ||
+            (item
+              ? [item.name + ' ¥' + money(item.price), item.intro || item.description, guide]
+                  .filter(Boolean)
+                  .join('\n')
+              : '');
         }
         if (!answer) {
           answer = menu + '\n' + guide + '\n如需帮助请发送“转人工”。';
@@ -601,6 +743,16 @@ export class Hosting {
       }
       if (epoch === this.epoch)
         await this.send(user, (c.style === '亲切' ? '您好，' : '') + answer.slice(0, 2500), '', epoch);
+      if (imageOrder && epoch === this.epoch) {
+        try {
+          await this.send(user, '', '', epoch, imageOrder);
+        } catch {
+          if (!this.closed && epoch === this.epoch) {
+            this.pending(user, '收款图未确认，请人工核对');
+            await this.send(user, '收款图发送未确认，已转人工。请勿重复付款。', '', epoch).catch(() => {});
+          }
+        }
+      }
     } catch {
       if (!group && epoch === this.epoch) this.pending(user, '处理或发送未确认');
     } finally {
