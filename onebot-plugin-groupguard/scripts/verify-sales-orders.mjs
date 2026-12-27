@@ -247,6 +247,38 @@ if (!isMainThread) {
     assert.deepEqual(admin('report'), { ...before, testPaid: 1, testAmount: sample.amount });
     admin('refund', { id: sample.id });
     assert.deepEqual(admin('report'), before);
+    product('test1', { test: true, price: 4200, discount: 0 });
+    stock('test1', 'TEST-CARD-001\nTEST-CARD-002\nTEST-CARD-003\nTEST-CARD-004\nunrelated');
+    let autoSends = 0;
+    for (let i = 0; i < 5; i++) {
+      product('test1', { test: i !== 3, price: 4200 + i, discount: 0 });
+      const user = String(500 + i);
+      const order = o.create(user, 'test1', 1, 'any', 'auto' + i);
+      const ev = {
+        id: 'device' + i,
+        time: Date.now(),
+        amount: order.amount,
+        channel: 'wechat',
+      };
+      if (i === 2) db.prepare('UPDATE so_order SET expires=? WHERE id=?').run(ev.time, order.id);
+      if (i === 3) o.claim(user, order.id);
+      const receipt = o.pairedReceipt(ev, i !== 1);
+      assert.deepEqual(o.pairedReceipt(ev, true), receipt);
+      if (i === 1) {
+        assert.equal(o.mine(user)[0].status, 'PAYMENT_PENDING_REVIEW');
+        o.releaseMatchedTest(order.id);
+        assert.throws(() => o.releaseMatchedTest(order.id));
+      }
+      assert.equal(o.mine(user)[0].status, i === 2 ? 'PAYMENT_PENDING_REVIEW' : 'PAID');
+      await o.deliver(async (to, message) => {
+        assert.equal(to, user);
+        assert.ok(message.includes(i === 4 ? 'unrelated' : 'TEST-CARD-00' + (i + 1)));
+        autoSends++;
+        return 'ok';
+      });
+      assert.equal(autoSends, i < 2 ? i + 1 : i);
+      assert.equal(o.mine('500')[0].status, 'DELIVERED');
+    }
     const broken = new DatabaseSync(':memory:');
     broken.exec('CREATE TABLE so_order (id TEXT PRIMARY KEY)');
     assert.throws(() => new Orders(broken, key, '10000'));

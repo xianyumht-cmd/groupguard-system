@@ -450,7 +450,34 @@ export class Orders {
       return { expired: expired.length, cleaned: Number(cleaned.changes) + Number(repeats.changes) };
     });
   }
-  private notify(p: Row) {
+  releaseMatchedTest(id: string) {
+    return this.tx(() => {
+      const o = this.order(id);
+      const receipts = this.all('SELECT * FROM so_payment WHERE orderId=?', id);
+      const e = receipts[0];
+      check(
+        o.status === 'PAYMENT_PENDING_REVIEW' && o.reason === '待核账，请核实账单' && !o.attempts &&
+        JSON.parse(o.snapshot).test === true && receipts.length === 1 && e.status === '待核账' &&
+        e.eventId.startsWith('android:') && e.time >= o.created && e.time < o.expires &&
+        e.amount === o.amount && (o.channel === 'any' || o.channel === e.channel) &&
+        this.verifyCards(o, 'RESERVED').every((c) => /^TEST-CARD-[0-9]+$/.test(this.open(c))),
+        '仅可处理已唯一匹配的虚拟测试单',
+      );
+      const status = this.releaseReceipt(o, channel(e.channel), e.eventId);
+      this.run('UPDATE so_payment SET status=? WHERE eventId=?', status, e.eventId);
+      return { status: 'PAID' };
+    });
+  }
+  private releaseReceipt(o: Row, method: string, event: string) {
+    this.settle(o, method, this.digest('receipt:' + event));
+    const status = '通知匹配放行，未核验流水';
+    this.log(status, o.id);
+    return status;
+  }
+  pairedReceipt(p: Row, auto: boolean) {
+    return this.tx(() => this.notify({ ...p, eventId: 'android:' + value(p.id, 140) }, auto));
+  }
+  private notify(p: Row, auto = false) {
     const event = value(p.eventId, 160);
     const old = this.get('SELECT * FROM so_payment WHERE eventId=?', event);
     if (old) return old;
@@ -461,7 +488,7 @@ export class Orders {
     // link it for reconciliation only, never reclaim cards held by another order.
     const window = "channel IN (?, 'any') AND amount=? AND created<=? AND expires>?";
     const params = [method, amount, t, t - cooldown];
-    const matches = this.all('SELECT id,expires,status FROM so_order WHERE ' + window + ' LIMIT 2', ...params);
+    const matches = this.all('SELECT id,expires,status,reason FROM so_order WHERE ' + window + ' LIMIT 2', ...params);
     const order = matches.length === 1 ? matches[0] : undefined;
     let status = '未匹配';
     if (matches.length > 1) {
@@ -473,7 +500,11 @@ export class Orders {
       );
     } else if (order && ['AWAITING_PAYMENT', 'PAYMENT_PENDING_REVIEW'].includes(order.status)) {
       status = order.expires <= t ? '逾期待复核' : '待核账';
-      this.review(order.id, status + '，请核实账单');
+      if (auto && status === '待核账' && Date.now() < order.expires &&
+          (order.status === 'AWAITING_PAYMENT' || order.reason === '客户申报付款，请核查官方账单') &&
+          !this.get('SELECT 1 FROM so_payment WHERE orderId=?', order.id)) {
+        status = this.releaseReceipt(this.order(order.id), method, event);
+      } else this.review(order.id, status + '，请核实账单');
     } else if (order) {
       status = '订单已关闭或已核销，请人工复查';
     }
@@ -520,6 +551,16 @@ export class Orders {
       this.review(o.id, '金额不符或已超时，请复核账单');
       return { status: 'PAYMENT_PENDING_REVIEW' };
     }
+    this.settle(o, actual, ref);
+    this.run(
+      "UPDATE so_payment SET status=CASE WHEN channel=? THEN '订单已人工核账' ELSE '渠道不符，请人工复查' END WHERE orderId=?",
+      actual,
+      o.id,
+    );
+    this.log('人工确认到账', o.id);
+    return { status: 'PAID' };
+  }
+  private settle(o: Row, actual: string, ref: string) {
     this.verifyCards(o, 'RESERVED');
     this.run("UPDATE so_card SET status='SOLD' WHERE orderId=?", o.id);
     this.run(
@@ -529,13 +570,6 @@ export class Orders {
       actual,
       o.id,
     );
-    this.run(
-      "UPDATE so_payment SET status=CASE WHEN channel=? THEN '订单已人工核账' ELSE '渠道不符，请人工复查' END WHERE orderId=?",
-      actual,
-      o.id,
-    );
-    this.log('人工确认到账', o.id);
-    return { status: 'PAID' };
   }
   // PAID is the durable outbox. Unknown send results require explicit operator review.
   async deliver(send: (user: string, text: string) => Promise<string>): Promise<void> {

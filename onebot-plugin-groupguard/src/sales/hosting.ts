@@ -101,9 +101,7 @@ export class Hosting {
         this.summary = s.summary;
         if (s.secret) this.apiKey = reveal(key, s.secret);
       }
-      this.device = new Device(db, key, (e) =>
-        this.orders.admin('notify', { ...e, eventId: 'android:' + e.id }),
-      );
+      this.device = new Device(db, key, (e) => this.orders.pairedReceipt(e, this.c.mode === 'NOTICE_AUTO'));
       this.timer = setInterval(() => void this.tick(), 10000);
       this.timer.unref();
     } catch (error) {
@@ -280,7 +278,7 @@ export class Hosting {
         if (
           !health.qq ||
           !health.storage ||
-          (this.c.mode === 'ASSISTED' && !health.device) ||
+          (this.c.mode !== 'MANUAL' && !health.device) ||
           (this.c.until && this.c.until <= now) ||
           !this.orders
             .catalog()
@@ -361,6 +359,9 @@ export class Hosting {
       case 'device.revoke':
         if (action !== 'device.status') this.audit(action);
         return this.device.admin(action, p);
+      case 'releaseMatchedTest':
+        if (this.c.mode !== 'NOTICE_AUTO') throw Error('未启用通知自动发货');
+        return this.orders.releaseMatchedTest(p.id);
       case 'notify':
         throw Error('仅允许配对设备上报');
       default:
@@ -565,8 +566,13 @@ export class Hosting {
           const order = this.orders.mine(user).find((o) => o.status === 'AWAITING_PAYMENT');
           if (order) this.orders.claim(user, order.id);
         }
-        this.pending(user, '需人工核对');
-        answer = '已转人工，请等候处理。到账以核账结果为准。';
+        if (c.mode === 'NOTICE_AUTO' && !/转人工|退款|人工客服|投诉/.test(text) &&
+            this.orders.mine(user).some(o => o.status === 'PAYMENT_PENDING_REVIEW' && o.expires > Date.now())) {
+          answer = '匹配到收款通知后将自动私聊发货，请勿重复付款。超时未收到请转人工。';
+        } else {
+          this.pending(user, '需人工核对');
+          answer = '已转人工，请等候处理。到账以核账结果为准。';
+        }
       } else if (cancel) {
         try {
           this.orders.cancel(user, cancel[1]);
@@ -601,7 +607,7 @@ export class Hosting {
         else if (!methods.length || (channel !== 'any' && !methods.includes(channel)))
           answer = '该商品暂不支持所选收款方式，请联系人工。';
         else if (!this.space() || !this.healthy) answer = '订单服务暂不可用，请稍后再试。';
-        else if (c.mode === 'ASSISTED' && !this.device.online())
+        else if (c.mode !== 'MANUAL' && !this.device.online())
           answer = '收款设备暂时离线，请稍后再试或转人工。';
         else
           try {
@@ -625,7 +631,12 @@ export class Hosting {
                     payment + '，应付 ¥' + money(o.amount),
                     '截止 ' + new Date(o.expires).toLocaleString('zh-CN'),
                     hint,
-                    '人工核账后私聊发货，请勿重复付款。未付可发送“取消订单 ' + o.id + '”。',
+                    (c.mode === 'NOTICE_AUTO'
+                      ? '匹配到账通知后自动私聊发货，异常转人工。'
+                      : '人工核账后私聊发货，') +
+                      '请勿重复付款。未付可发送“取消订单 ' +
+                      o.id +
+                      '”。',
                   ].join('\n')
                 : '请查询我的订单，已有订单请勿重复付款。';
           } catch (err) {

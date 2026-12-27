@@ -159,6 +159,11 @@ try {
   await ready();
   assert.match(await desk.innerText(), /仅发送文字收款指引/);
   assert.equal(await desk.locator('[name=sendQr]').inputValue(), 'false');
+  await desk.locator('[name=mode]').selectOption('NOTICE_AUTO');
+  await click('保存收款设置');
+  await ready();
+  assert.equal(app.admin('state').config.mode, 'NOTICE_AUTO');
+  await desk.locator('[name=mode]').selectOption('MANUAL');
   await desk.locator('[name=sendQr]').selectOption('true');
   await desk.locator('[name=wechat]').fill('仅供本地测试');
   await desk.locator('[name=alipay]').fill('支付宝测试文字');

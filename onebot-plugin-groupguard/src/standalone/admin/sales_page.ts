@@ -347,10 +347,10 @@ async function show(){
   form(p,[['ai','启用 DeepSeek','bool'],['endpoint','API 地址','url',true],['model','模型','text',true],['apiKey','密钥，留空保留','password'],['style','回复风格',{'简洁':'简洁','亲切':'亲切'}],['timeout','请求超时（秒）','number',true],['daily','每日调用上限','number',true],['perUser','单客户限额','number',true],['tokenBudget','Token 预算','number',true]],c,'保存客服配置',save)
  }
  if(tab===8){
-  add(p,'small','收款通知仅供核对。请在官方账单中确认实际到账后，再到订单管理核账。')
+  add(p,'small','通知自动发货适用于全部商品。配对手机的收款通知在有效期内唯一匹配渠道与金额即发货，不验证官方流水和付款人，存在误报和同额错配风险。异常单请核对官方账单。')
   numbers(p,{'二合一码文件':h.qr?'可用':'未就绪'})
   add(p,'small','开启后，仅限微信和支付宝任选的订单自动私聊发送二合一码。指定渠道、未配置图片或文件不可用时，仅发送文字收款指引。文件状态以本次实例启动时的校验结果为准。')
-  form(p,[['sendQr','自动发送二合一码','bool'],['mode','核验方式',{MANUAL:'人工核账',ASSISTED:'通知辅助核账'}],['wechat','微信收款指引','area'],['alipay','支付宝收款指引','area']],{...c,sendQr:c.sendQr===true},'保存收款设置',save)
+  form(p,[['sendQr','自动发送二合一码','bool'],['mode','核验方式',{MANUAL:'人工核账',ASSISTED:'通知辅助核账',NOTICE_AUTO:'通知自动发货（全部商品）'}],['wechat','微信收款指引','area'],['alipay','支付宝收款指引','area']],{...c,sendQr:c.sendQr===true},'保存收款设置',save)
   table(p,['时间','渠道','金额','事件编号','关联订单','状态'],await api('payments'),x=>[date(x.time),channel(x.channel),money(x.amount),x.eventId,x.orderId,statuses[x.status]||x.status])
  }
  if(tab===9){

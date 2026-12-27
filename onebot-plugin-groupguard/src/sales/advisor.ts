@@ -50,7 +50,7 @@ export function validate(input: any): Settings {
   if (
     !['private', 'group', 'both'].includes(c.scope) ||
     !['strict', 'loose', 'history', 'keywords'].includes(c.strategy) ||
-    !['MANUAL', 'ASSISTED'].includes(c.mode) ||
+    !['MANUAL', 'ASSISTED', 'NOTICE_AUTO'].includes(c.mode) ||
     !/^https:\/\/api\.deepseek\.com(\/v1)?\/?$/.test(c.endpoint) ||
     !/^[a-zA-Z0-9._-]{1,64}$/.test(c.model) ||
     c.timeout < 1 ||
