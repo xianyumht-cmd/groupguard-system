@@ -292,6 +292,27 @@ if (!isMainThread) {
     assert.equal(o.create('600', 'plus', 2, 'any', 'plus1').amount, plusFirst.amount);
     assert.throws(() => o.create('602', 'plus', 2, 'wechat', 'plus3'), /同额/);
     assert.equal(o.catalog().find((x) => x.id === 'plus').stock, 2);
+    product('timer', { price: 1900, minPrice: 1900, discount: 0, suffixMax: 9 });
+    stock('timer', 'one-reservation');
+    const clock = Date.now;
+    try {
+      const original = o.create('700', 'timer', 1, 'any', 'timer-1');
+      assert.equal(original.expires - original.created, 300000);
+      Date.now = () => original.expires - 1;
+      const repeat = o.create('700', 'timer', 1, 'any', 'timer-2');
+      assert.equal(repeat.id, original.id);
+      assert.equal(repeat.expires, original.expires);
+      Date.now = () => original.expires;
+      const renewed = o.create('700', 'timer', 1, 'any', 'timer-3');
+      assert.notEqual(renewed.id, original.id);
+      assert.notEqual(renewed.amount, original.amount);
+      assert.equal(renewed.expires, original.expires + 300000);
+      assert.equal(o.create('700', 'timer', 1, 'any', 'timer-1').status, 'EXPIRED');
+      o.pairedReceipt({id:'late-timer',channel:'alipay',time:Date.now(),amount:original.amount},true);
+      assert.equal(o.mine('700')[0].status, 'AWAITING_PAYMENT');
+    } finally {
+      Date.now = clock;
+    }
     const broken = new DatabaseSync(':memory:');
     broken.exec('CREATE TABLE so_order (id TEXT PRIMARY KEY)');
     assert.throws(() => new Orders(broken, key, '10000'));

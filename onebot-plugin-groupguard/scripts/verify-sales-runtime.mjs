@@ -195,7 +195,13 @@ async function verify(self, wrap = true) {
       assert.equal(orderCard.messages[0].data.user_id, String(target));
       assert.equal(orderCard.messages[0].data.nickname, 'QA');
     }
-    assert.ok(content[0].data.text.includes(id));
+    const text = content[0].data.text;
+    assert.ok(text.startsWith('应付 ¥3.00\n'));
+    assert.ok(!text.includes(id));
+    assert.equal(text.split('\n').length, 4);
+    assert.match(text, /有效期 5 分钟/);
+    assert.equal(orders[0].expires - orders[0].created, 300000);
+    if (wrap) assert.equal(orderCard.news[0].text, '应付 ¥3.00');
     assert.equal(content[1].type, 'image');
     assert.equal(content[1].data.file, 'base64://' + stub.toString('base64'));
     assert.ok(!JSON.stringify(messages).includes(card));

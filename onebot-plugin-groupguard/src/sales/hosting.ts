@@ -381,10 +381,10 @@ export class Hosting {
     }
   }
 
-  private async send(user: string, text: string, group = '', epoch?: number, imageOrder?: string) {
+  private async send(user: string, text: string, group = '', epoch?: number, imageOrder?: string, amountLine?: string) {
     const delivery = epoch === undefined;
     const policy = this.link.prepare
-      ? await this.link.prepare(group, delivery || !!imageOrder || text.includes('应付 ¥'))
+      ? await this.link.prepare(group, delivery || !!amountLine)
       : { forward: true, sender: this.self, nickname: '销售助手' };
     if (!policy) return '';
     const slot = Math.max(Date.now(), this.nextSend);
@@ -406,7 +406,7 @@ export class Hosting {
           .some((o) => o.id === imageOrder && o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()))
     )
       return '';
-    const message = [{ type: 'text', data: { text: label + '\n' + text } }];
+    const message = [{ type: 'text', data: { text: amountLine ? text : label + '\n' + text } }];
     const target = {
       ...(group ? { group_id: Number(group) } : { user_id: Number(user) }),
       __groupGuardScene: delivery ? 'sales_delivery' : 'sales',
@@ -424,8 +424,8 @@ export class Hosting {
       result = await this.link.call(group ? 'send_group_forward_msg' : 'send_private_forward_msg', {
         ...target,
         messages,
-        summary: imageOrder ? '订单与收款码' : '销售助手消息',
-        news: [{ text: imageOrder ? '请打开查看订单与收款码' : '请打开查看消息' }],
+        summary: amountLine || '销售助手消息',
+        news: [{ text: amountLine || '请打开查看消息' }],
       });
     } else {
       result = await this.link.call(group ? 'send_group_msg' : 'send_private_msg', {
@@ -595,6 +595,7 @@ export class Hosting {
           previous,
         );
       let imageOrder = '';
+      let amountLine = '';
       // A rejected quantity or a change of topic must not leave a stale confirmation armed.
       if (!proposal || buy) this.quotes.delete(user);
       const cancel = /^取消订单\s+([a-f0-9-]{36})$/.exec(text);
@@ -618,11 +619,15 @@ export class Hosting {
           answer = '无法取消，请核对本人订单状态';
         }
       } else if (/^(我的订单|查订单|查询订单|订单)$/.test(text)) {
+        this.orders.expireUnpaid(user);
         answer =
           this.orders
             .mine(user)
             .slice(0, 5)
-            .map((o) => o.id + ' ' + o.name + ' ¥' + money(o.amount) + ' ' + o.status)
+            .map((o) => o.status === 'EXPIRED'
+              ? o.name + ' · 已过期，未付款请重发「购买 ' + o.sku + ' ' + o.qty +
+                (o.channel === 'any' ? '' : o.channel === 'wechat' ? ' 微信' : ' 支付宝') + '」'
+              : o.id + ' ' + o.name + ' ¥' + money(o.amount) + ' ' + o.status)
             .join('\n') || '暂无订单';
       } else if (confirm && (!previous || !item || previous.price !== priceKey(item))) {
         this.quotes.delete(user);
@@ -651,32 +656,27 @@ export class Hosting {
             const o = this.orders.create(user, chosen.id, buy.qty, channel, id);
             const both = channel === 'any';
             const image = c.sendQr && this.paymentImage;
-            if (image && o.status === 'AWAITING_PAYMENT' && o.expires > now) imageOrder = o.id;
-            const payment = both ? '微信或支付宝任选一种' : channel === 'wechat' ? '仅限微信' : '仅限支付宝';
-            const hint = image
-              ? (both ? '请用微信或支付宝' : channel === 'wechat' ? '请仅用微信' : '请仅用支付宝') +
-                '扫描本条消息内的对应收款码，按订单金额付款。未收到图片请转人工。'
-              : both
-                ? [c.wechat, c.alipay].join('\n')
-                : channel === 'wechat'
-                  ? c.wechat
-                  : c.alipay;
-            answer =
-              o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()
-                ? [
-                    (chosen.test ? '【测试订单，仅发虚拟卡，扫码将实际扣款】' : '') + o.name + ' ×' + o.qty,
-                    '订单 ' + o.id,
-                    payment + '，应付 ¥' + money(o.amount),
-                    '截止 ' + new Date(o.expires).toLocaleString('zh-CN'),
-                    hint,
-                    (c.mode === 'NOTICE_AUTO'
-                      ? '匹配到账通知后自动私聊发货，异常转人工。'
-                      : '人工核账后私聊发货，') +
-                      '请勿重复付款。未付可发送“取消订单 ' +
-                      o.id +
-                      '”。',
-                  ].join('\n')
-                : '请查询我的订单，已有订单请勿重复付款。';
+            if (o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()) {
+              if (image) imageOrder = o.id;
+              amountLine = '应付 ¥' + money(o.amount);
+              const method = both ? '微信 / 支付宝' : channel === 'wechat' ? '仅用微信' : '仅用支付宝';
+              const deadline = new Date(o.expires).toLocaleTimeString('zh-CN', {
+                timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
+              });
+              const hint = image ? '' : both ? [c.wechat, c.alipay].join('\n') :
+                channel === 'wechat' ? c.wechat : c.alipay;
+              answer = [
+                amountLine,
+                o.name + ' ×' + o.qty + (chosen.test ? '（测试实扣）' : ''),
+                method + ' · ' + deadline + ' 截止',
+                (o.expires - o.created === 300000 ? '有效期 5 分钟，' : '') + '过期未付请重发购买指令',
+                hint,
+              ].filter(Boolean).join('\n');
+            } else if (o.status === 'EXPIRED') {
+              answer = '订单已过期，未付款请重发购买指令。';
+            } else {
+              answer = '请发送“我的订单”查看进度，勿重复付款。';
+            }
           } catch (err) {
             const reason = err instanceof Error ? err.message : '';
             if (/库存不足|超过限购数量|请先处理已有订单|当前同额订单/.test(reason))
@@ -805,11 +805,11 @@ export class Hosting {
           }
         }
       }
-      const reply = (c.style === '亲切' ? '您好，' : '') + answer.slice(0, 2500);
-      if (!imageOrder && epoch === this.epoch) await this.send(user, reply, '', epoch);
+      const reply = (!amountLine && c.style === '亲切' ? '您好，' : '') + answer.slice(0, 2500);
+      if (!imageOrder && epoch === this.epoch) await this.send(user, reply, '', epoch, undefined, amountLine);
       if (imageOrder && epoch === this.epoch) {
         try {
-          await this.send(user, reply, '', epoch, imageOrder);
+          await this.send(user, reply, '', epoch, imageOrder, amountLine);
         } catch {
           if (!this.closed && epoch === this.epoch) {
             this.pending(user, '收款图未确认，请人工核对');

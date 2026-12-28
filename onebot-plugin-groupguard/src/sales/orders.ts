@@ -319,6 +319,8 @@ export class Orders {
     value(user);
     value(messageId, 160);
     integer(qty, 1, 10);
+    // A new purchase can arrive before the periodic expiry sweep.
+    this.expireUnpaid(user);
     const methods = method === 'any' ? ['wechat', 'alipay'] : [channel(method)];
     return this.tx(() => {
       const replay =
@@ -403,7 +405,7 @@ export class Orders {
         amount,
         item.price * qty,
         now,
-        now + 15 * 60000,
+        now + 5 * 60000,
         messageId,
         JSON.stringify(item),
         this.self,
@@ -445,6 +447,15 @@ export class Orders {
       );
       if (o.status === 'AWAITING_PAYMENT') this.review(o.id, '客户申报付款，请核查官方账单');
       return this.get('SELECT ' + columns + ' FROM so_order WHERE id=?', id)!;
+    });
+  }
+  expireUnpaid(user: string) {
+    this.tx(() => {
+      const rows = this.all(
+        "SELECT id FROM so_order WHERE user=? AND status='AWAITING_PAYMENT' AND expires<=?",
+        user, Date.now(),
+      );
+      for (const row of rows) this.release(row.id, 'EXPIRED');
     });
   }
   expire() {
