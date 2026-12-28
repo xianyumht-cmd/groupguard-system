@@ -12,3 +12,19 @@ $null
 **/data/target-file-push-state.json
 **/data/target-file-push-target-state.json
 **/data/target-file-push-temp/
+
+# Private per-instance sales state and offline imports
+**/data/*.sqlite*
+**/data/*.db*
+**/data/payment-qr.*
+**/private/credentials.json
+**/private/receipt.*
+**/sales-private/
+**/qq-sales-import/
+**/sales-backups/
+**/sales-*.sqlite*
+**/chat-exports/
+**/knowledge-import/
+**/knowledge-export/
+**/聊天记录*/
+**/知识库导出*/

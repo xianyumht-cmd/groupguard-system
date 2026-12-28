@@ -24,10 +24,15 @@ const sent = [];
 const link = {
   online: () => true,
   call: async (action, p) => {
-    assert.equal(action, 'send_private_msg');
-    const [part] = p.message;
-    sent.push({ user: String(p.user_id), ...part });
-    if (part.type === 'image' && fail) throw Error('unknown');
+    assert.ok(['send_private_forward_msg', 'send_private_msg'].includes(action));
+    const parts = p.messages ? p.messages.flatMap((n) => n.data.content) : p.message;
+    if (parts.some((part) => part.type === 'image')) {
+      assert.equal(action, 'send_private_forward_msg');
+      assert.deepEqual(p.messages.map((n) => n.data.content[0].type), ['text', 'image']);
+      assert.ok(!p.message);
+    }
+    for (const part of parts) sent.push({ user: String(p.user_id), ...part });
+    if (parts.some((part) => part.type === 'image') && fail) throw Error('unknown');
     return { message_id: sent.length };
   },
 };

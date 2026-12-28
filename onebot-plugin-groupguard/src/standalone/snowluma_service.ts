@@ -19,7 +19,8 @@ import { SnowLumaProfile } from '../hosts/snowluma_profile';
 import { GenericOneBotProfile } from '../hosts/generic_onebot_profile';
 import type { HostProfile } from '../hosts/host_profile';
 import type { OneBotActionClient } from '../protocol/onebot11/action_client';
-import { bindSales, closeSales, sales } from '../sales/hosting';
+import { communicationStateService } from '../core/state-services/communication_state_service';
+import { bindSales, closeSales } from '../sales/hosting';
 import { isOneBotMessageEvent, normalizeOneBotEvent } from '../protocol/onebot11/types';
 import { getBuildInfo } from '../build_info';
 import {
@@ -216,18 +217,8 @@ async function start(): Promise<RuntimeState> {
     if (!event) return;
     const eventSelfId = String(event.self_id || '').trim();
     if (eventSelfId && eventSelfId !== identityStateService.getBotId()) contextStateService.setBotId(eventSelfId);
-    if (process.env.GG_SALES_ONLY === '1' && process.env.GG_SALES_QQ === eventSelfId && eventSelfId) {
-      if (isOneBotMessageEvent(event)) {
-        void sales()?.message(event).catch(() => logger.warn('销售消息未处理，请检查销售服务'));
-      }
-      return;
-    }
     if (!consumeGeneratedUploadEvent(event as Record<string, any>)) groupFileMirrorService.observeEvent(event);
     if (isOneBotMessageEvent(event)) {
-      if (sales()) {
-        try { if (await sales()!.message(event)) return; }
-        catch { logger.warn('销售消息未处理，请检查销售服务'); }
-      }
       observeQunGuanjiaRealtimeMessage(event);
       await handleGroupGuardMessage(event, ctx);
       return;
@@ -264,7 +255,12 @@ async function start(): Promise<RuntimeState> {
               } catch { lastOnline=0; }
             };
             await probe();
-            bindSales(dataDir,botId,{online:salesOnline,call:(name,p)=>client.call(name,p),probe});
+            bindSales(dataDir, botId, {
+              online: salesOnline,
+              prepare: (group, required) => communicationStateService.prepareSalesSend(group, required),
+              call: (action, params) => communicationStateService.callApi(action, params),
+              probe,
+            });
           }
           catch { logger.warn('销售服务初始化失败，请检查数据目录和独立密钥'); }
         }

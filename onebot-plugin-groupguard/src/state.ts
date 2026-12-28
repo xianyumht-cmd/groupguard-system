@@ -466,6 +466,20 @@ class PluginState {
     this.tokenBucketLastRefill = now;
   }
 
+  async prepareSalesSend(group: string, required: boolean) {
+    if (group && this.isGroupFused(group)) throw Error('群发送已暂停');
+    if (!required && !this.shouldSendByProbability('sales')) return null;
+    await this.randomSleep(group || undefined, 'sales');
+    if (!(await this.acquireToken())) throw Error('销售发送已限流');
+    const settings = this.getGlobalSettings() as any;
+    return {
+      forward: settings.botSendWrapperEnabled === true && settings.botSendWrapperMode === 'forward' &&
+        settings.botSendWrapperAllEnabled === true,
+      nickname: String(settings.botSendForwardNickname || '').trim() || '销售助手',
+      sender: String(settings.botSendForwardUserId || this.botId),
+    };
+  }
+
   private async acquireToken(): Promise<boolean> {
     const settings = this.getGlobalSettings();
     const perMinuteRaw = Number(settings.globalMaxPerMinute ?? 180);
@@ -961,11 +975,11 @@ class PluginState {
       const scene = String(params.__groupguard_scene || 'raw_text');
       params = { ...params, message: this.packageOutgoingMessage(groupId, scene, params.message, 'group') };
     }
-    if (action === 'send_private_msg' && params && Array.isArray(params.message)) {
+    if (action === 'send_private_msg' && params && params.__groupGuardScene !== 'sales_delivery' && Array.isArray(params.message)) {
       const scene = String(params.__groupguard_scene || 'raw_text');
       params = { ...params, message: this.packageOutgoingMessage('', scene, params.message, 'private') };
     }
-    if (action === 'send_group_forward_msg' && params && Array.isArray(params.messages)) {
+    if ((action === 'send_group_forward_msg' || (action === 'send_private_forward_msg' && params?.__groupGuardScene === 'sales')) && params && Array.isArray(params.messages)) {
       const groupId = String(params.group_id ?? params.groupId ?? '');
       const settings = this.getGroupSettings(groupId);
       const scene = String(params.__groupguard_scene || 'raw_text');
@@ -978,11 +992,15 @@ class PluginState {
     }
 
     try {
-      if (['send_group_msg', 'send_group_forward_msg', 'send_private_msg'].includes(action)) {
+      if (['send_group_msg', 'send_group_forward_msg', 'send_private_msg', 'send_private_forward_msg'].includes(action)) {
         return await observeOneBot(() => this.actions!.call(action, params as never));
       }
       return await this.actions.call(action, params as never);
     } catch (e: any) {
+      if (String(params?.__groupGuardScene || '').startsWith('sales')) {
+        this.log('error', '销售消息发送未确认');
+        return null;
+      }
       const errMsg = String(e);
       
       // 针对 delete_msg 的特殊优化

@@ -244,9 +244,9 @@ try {
   const [order] = app.admin('orders');
   assert.equal(order.channel, 'any');
   const reply = sent.find((x) => String(x.payload.user_id) === '333333');
-  assert.equal(reply.action, 'send_private_msg');
-  assert.equal(reply.payload.message.some((s) => s.type === 'image'), false);
-  assert.match(JSON.stringify(reply.payload.message), /仅供本地测试/);
+  assert.equal(reply.action, 'send_private_forward_msg');
+  assert.equal(reply.payload.messages.flatMap((n) => n.data.content).some((s) => s.type === 'image'), false);
+  assert.match(JSON.stringify(reply.payload.messages), /仅供本地测试/);
   await click('订单管理');
   await ready();
   assert.match(await desk.innerText(), /微信或支付宝/);

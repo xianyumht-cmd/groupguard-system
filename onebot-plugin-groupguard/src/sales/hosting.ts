@@ -18,6 +18,11 @@ import { clean, Advisor, defaults, validate, inHours, protect, reveal, candidate
 import type { OneBotMessageEvent } from '../protocol/onebot11/types';
 
 type Link = {
+  prepare?: (group: string, required: boolean) => Promise<{
+    forward: boolean;
+    sender: string;
+    nickname: string;
+  } | null>;
   probe?: () => Promise<void>;
   online: () => boolean;
   call: (action: string, p: any) => Promise<any>;
@@ -377,6 +382,11 @@ export class Hosting {
   }
 
   private async send(user: string, text: string, group = '', epoch?: number, imageOrder?: string) {
+    const delivery = epoch === undefined;
+    const policy = this.link.prepare
+      ? await this.link.prepare(group, delivery || !!imageOrder || text.includes('应付 ¥'))
+      : { forward: true, sender: this.self, nickname: '销售助手' };
+    if (!policy) return '';
     const slot = Math.max(Date.now(), this.nextSend);
     if (slot > Date.now() + 8000) throw Error('发送繁忙');
     this.nextSend = slot + 950;
@@ -396,12 +406,32 @@ export class Hosting {
           .some((o) => o.id === imageOrder && o.status === 'AWAITING_PAYMENT' && o.expires > Date.now()))
     )
       return '';
-    const message = imageOrder
-      ? [{ type: 'image', data: { file: this.paymentImage } }]
-      : [{ type: 'text', data: { text: label + '\n' + text } }];
-    const result = group
-      ? await this.link.call('send_group_msg', { group_id: Number(group), message })
-      : await this.link.call('send_private_msg', { user_id: Number(user), message });
+    const message = [{ type: 'text', data: { text: label + '\n' + text } }];
+    const target = {
+      ...(group ? { group_id: Number(group) } : { user_id: Number(user) }),
+      __groupGuardScene: delivery ? 'sales_delivery' : 'sales',
+    };
+    const image = { type: 'image', data: { file: this.paymentImage } };
+    const forward = policy.forward && (!!imageOrder || Array.from(text.trim()).length > 10);
+    let result;
+    if (forward) {
+      const node = (content: Row[]) => ({
+        type: 'node',
+        data: { user_id: policy.sender, nickname: policy.nickname, content },
+      });
+      const messages = [node(message)];
+      if (imageOrder) messages.push(node([image]));
+      result = await this.link.call(group ? 'send_group_forward_msg' : 'send_private_forward_msg', {
+        ...target,
+        messages,
+        summary: imageOrder ? '订单与收款码' : '销售助手消息',
+        news: [{ text: imageOrder ? '请打开查看订单与收款码' : '请打开查看消息' }],
+      });
+    } else {
+      result = await this.link.call(group ? 'send_group_msg' : 'send_private_msg', {
+        ...target, message: imageOrder ? [...message, image] : message,
+      });
+    }
     const id = String(result?.message_id ?? '');
     if (!id || id === '0') throw Error('发送未确认');
     return id;
@@ -625,7 +655,7 @@ export class Hosting {
             const payment = both ? '微信或支付宝任选一种' : channel === 'wechat' ? '仅限微信' : '仅限支付宝';
             const hint = image
               ? (both ? '请用微信或支付宝' : channel === 'wechat' ? '请仅用微信' : '请仅用支付宝') +
-                '扫描下方对应收款码，按订单金额付款。未收到图片请转人工。'
+                '扫描本条消息内的对应收款码，按订单金额付款。未收到图片请转人工。'
               : both
                 ? [c.wechat, c.alipay].join('\n')
                 : channel === 'wechat'
@@ -775,11 +805,11 @@ export class Hosting {
           }
         }
       }
-      if (epoch === this.epoch)
-        await this.send(user, (c.style === '亲切' ? '您好，' : '') + answer.slice(0, 2500), '', epoch);
+      const reply = (c.style === '亲切' ? '您好，' : '') + answer.slice(0, 2500);
+      if (!imageOrder && epoch === this.epoch) await this.send(user, reply, '', epoch);
       if (imageOrder && epoch === this.epoch) {
         try {
-          await this.send(user, '', '', epoch, imageOrder);
+          await this.send(user, reply, '', epoch, imageOrder);
         } catch {
           if (!this.closed && epoch === this.epoch) {
             this.pending(user, '收款图未确认，请人工核对');

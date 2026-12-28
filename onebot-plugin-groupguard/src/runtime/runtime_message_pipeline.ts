@@ -1,3 +1,4 @@
+import { sales } from '../sales/hosting';
 import type { GroupGuardRuntimeContext } from '../runtime/runtime_context';
 import { isOneBotMessageEvent, normalizeOneBotEvent, type OneBotMessageEvent } from '../protocol/onebot11/types';
 import { authManager } from '../auth';
@@ -27,7 +28,9 @@ export async function handlePluginMessage(ctx: GroupGuardRuntimeContext, inbound
   const selfId = String((event as any).self_id || '');
   const messageSegments = (event as any).message || [];
 
+  const salesModule = sales();
   if (event.message_type === 'private') {
+    if (salesModule && !authStateService.isBlacklisted(userId) && await salesModule.message(event)) return;
     await handleCommand(event, ctx);
     return;
   }
@@ -99,6 +102,12 @@ export async function handlePluginMessage(ctx: GroupGuardRuntimeContext, inbound
     if (!isWhite) {
       const recalled = await handleAutoRecall(groupId, userId, messageId);
       if (recalled) return;
+    }
+
+    if (salesModule && !isQueryOnlyBotRole() && !isQaOnlyBotRole() && await salesModule.message(event)) {
+      await recordActivity(groupId, userId);
+      cacheMessage(messageId, userId, groupId, raw, messageSegments);
+      return;
     }
 
     const qaHandled = await runWithForcedResponseScene('qa_reply', () => handleQA(groupId, userId, raw));

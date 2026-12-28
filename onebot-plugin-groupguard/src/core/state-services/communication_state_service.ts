@@ -14,6 +14,10 @@ export class CommunicationStateService {
     await pluginStateCommunicationAdapter.sendPrivateMsg(userId, content, options);
   }
 
+  prepareSalesSend(group: string, required: boolean) {
+    return pluginStateCommunicationAdapter.prepareSalesSend(group, required);
+  }
+
   async callApi(action: string, params: any): Promise<any> {
     return pluginStateCommunicationAdapter.callApi(action, params);
   }

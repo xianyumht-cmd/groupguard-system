@@ -3,9 +3,9 @@
 import { createRequire } from 'node:module';
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ async function freePort() {
   await new Promise((resolve) => s.close(resolve));
   return port;
 }
-async function verify(self) {
+async function verify(self, wrap = true) {
   const server = new WebSocketServer({ host, port: 0 });
   await once(server, 'listening');
   let socket,
@@ -53,6 +53,18 @@ async function verify(self) {
     sales = random(),
     card = random();
   const cwd = mkdtempSync(join(tmpdir(), 'gg-runtime-'));
+  const stub = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  if (self === target) {
+    writeFileSync(join(cwd, 'config.json'), JSON.stringify({ global: {
+      botSendWrapperEnabled: wrap, botSendWrapperMode: 'forward', botSendWrapperAllEnabled: true,
+      botSendForwardNickname: 'QA', randomDelayMin: 0, randomDelayMax: 0,
+    }}));
+    mkdirSync(join(cwd, 'data'));
+    writeFileSync(join(cwd, 'data', 'payment-qr.png'), stub);
+  }
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) =>
       /^(SystemRoot|TEMP|TMP|PATH|WINDIR|ComSpec|LANG|TZ)$/i.test(k),
@@ -64,6 +76,7 @@ async function verify(self) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...env,
+      GG_SALES_QR_SHA256: createHash('sha256').update(stub).digest('hex'),
       HOME: cwd,
       USERPROFILE: cwd,
       GROUPGUARD_SERVICE_WORKER: '1',
@@ -73,7 +86,6 @@ async function verify(self) {
       ONEBOT_WS_URL: 'ws://' + host + ':' + server.address().port,
       ONEBOT_HOST_PROFILE: 'snowluma',
       GG_SALES_QQ: String(target),
-      GG_SALES_ONLY: '1',
       GG_SALES_KEY: random(),
       GG_SALES_TOKEN: sales,
     },
@@ -148,7 +160,10 @@ async function verify(self) {
     assert.equal((await request('state', {}, { origin: 'https://invalid.example' })).status, 403);
     assert.equal((await api('state')).enabled, false);
     assert.ok(files().length > 0);
-    await api('save', { wechat: 'isolated test channel', alipay: 'isolated alternate' });
+    assert.deepEqual(await api('knowledge'), []);
+    assert.deepEqual(await api('products'), []);
+    assert.deepEqual(await api('orders'), []);
+    await api('save', { sendQr: true, wechat: 'isolated test channel', alipay: 'isolated alternate' });
     await api('product', {
       id: 'test1',
       name: '测试商品（虚拟卡密）',
@@ -164,13 +179,25 @@ async function verify(self) {
     emit(2, '购买 测试商品 1');
     await wait(() => messages.length > 0, 'purchase reply');
     const orders = await api('orders');
-    assert.equal(orders.length, 1, messages[0]?.message[0]?.data.text);
+    assert.equal(orders.length, 1, messages[0]?.messages?.[0]?.data.content[0].data.text);
     assert.equal(orders[0].sku, 'test1');
     assert.equal(orders[0].channel, 'any');
     const [{ id, status, amount }] = orders;
     assert.equal(status, 'AWAITING_PAYMENT');
     assert.equal(amount, 300);
-    assert.ok(JSON.stringify(messages[0]).includes(id));
+    const orderCard = messages[0];
+    const action = wrap ? 'send_private_forward_msg' : 'send_private_msg';
+    assert.equal(orderCard.action, action);
+    assert.ok(!('__groupGuardScene' in orderCard));
+    const content = wrap ? orderCard.messages.flatMap((node) => node.data.content) : orderCard.message;
+    if (wrap) {
+      assert.equal(orderCard.messages.length, 2);
+      assert.equal(orderCard.messages[0].data.user_id, String(target));
+      assert.equal(orderCard.messages[0].data.nickname, 'QA');
+    }
+    assert.ok(content[0].data.text.includes(id));
+    assert.equal(content[1].type, 'image');
+    assert.equal(content[1].data.file, 'base64://' + stub.toString('base64'));
     assert.ok(!JSON.stringify(messages).includes(card));
     await api('stop');
     assert.equal((await api('state')).accepting, false);
@@ -178,7 +205,7 @@ async function verify(self) {
     await api('confirm', { id, amount, channel: 'wechat', reference: random() });
     await wait(async () => (await api('orders'))[0]?.status === 'DELIVERED', 'durable delivery after stop');
     assert.equal(messages.length, 2);
-    assert.ok(messages.every((m) => m.action === 'send_private_msg' && m.user_id === user));
+    assert.ok(messages.every((m) => m.action === action && m.user_id === user));
     assert.ok(JSON.stringify(messages[1]).includes(card));
     assert.equal((await api('report')).total, amount);
     assert.equal((await api('orders')).length, 1);
@@ -196,3 +223,4 @@ async function verify(self) {
 }
 await verify(target + 1);
 await verify(target);
+await verify(target, false);

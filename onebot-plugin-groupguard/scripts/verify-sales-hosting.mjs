@@ -72,11 +72,13 @@ try {
       { message_type: 'group', group_id: '444444' },
     ),
   );
-  assert.equal(sent[0].action, 'send_group_msg');
+  assert.equal(sent[0].action, 'send_group_forward_msg');
+  assert.equal(sent[0].p.group_id, 444444);
+  assert.equal(sent[0].p.messages.length, 1);
   assert(!JSON.stringify(sent).includes('测试指引'));
   assert.equal(h.admin('orders').length, 0);
   await h.message(event('年费多少钱'));
-  assert.match(sent.at(-1).p.message[0].data.text, /25\.00/);
+  assert.match(sent.at(-1).p.messages[0].data.content[0].data.text, /25\.00/);
   const buy = event('购买 S1 1 微信');
   await h.message(buy);
   await h.message(buy);
@@ -99,7 +101,14 @@ try {
   await sales().tick();
   assert.equal(sales().admin('orders')[0].status, 'DELIVERED');
   assert.equal(sent.at(-1).p.user_id, Number(user));
-  assert.match(sent.at(-1).p.message[0].data.text, /SYNTHETIC-CARD/);
+  assert.match(sent.at(-1).p.messages[0].data.content[0].data.text, /SYNTHETIC-CARD/);
+  assert.equal(sent.at(-1).action, 'send_private_forward_msg');
+  assert.ok(!JSON.stringify(sent.at(-1).p.news).includes('SYNTHETIC-CARD'));
+  await sales().send(user, '一二三四五六七八九😀');
+  assert.equal(sent.at(-1).action, 'send_private_msg');
+  await sales().send(user, '一二三四五六七八九十😀');
+  assert.equal(sent.at(-1).action, 'send_private_forward_msg');
+  assert.equal(sent.at(-1).p.messages[0].data.user_id, self);
   const dest = join(dir, 'snapshot');
   execFileSync(process.execPath, ['scripts/sales-backup.mjs', dir, dest]);
   closeSales();
