@@ -341,3 +341,7 @@ lol-query.v1. Only route absence permits an ordinary overview to use legacy
 delivery. Expanded requests require an explicit compatible view and mode.
 GroupGuard WebUI diagnostics consume verified delivery for shared LoL and
 risk features. The existing ELE build service retains its dedicated adapter.
+
+## Sales hosting
+
+Require an explicitly bound QQ and separate sales credentials. Personal receipt notifications only create review records. Keep human verification and original-card redelivery until a trusted payment provider is available.

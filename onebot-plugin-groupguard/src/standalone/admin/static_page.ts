@@ -74,6 +74,7 @@ th{color:#93c5fd;background:#111827}
     <button class="tab" data-tab="licenses">授权管理</button>
     <button class="tab" data-tab="backups">备份</button>
     <a class="tablink" id="queryLink" href="/query.html">查询配置</a>
+    <a class="tablink" id="salesLink" href="/sales.html">智能销售托管</a>
     <a class="tablink" id="uxLink" href="/ux.html">用户体验</a>
     <button class="tab" data-tab="send">发送与风控</button>
     <button class="tab" data-tab="presets">推荐档位</button>

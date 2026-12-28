@@ -47,6 +47,8 @@ jobs:
       # by headless Chromium, so only fetch the pinned browser binary here.
       - name: Install Chromium browser binary
         run: npx playwright install chromium
+      - name: Sales WebUI
+        run: node scripts/verify-sales-webui.mjs
 
       - name: Run desktop, mobile, and config-maturity browser acceptance
         run: npx playwright test scripts/webui-browser-acceptance.spec.ts scripts/webui-visual-polish.spec.ts scripts/config-maturity-browser.spec.ts --reporter=line --workers=1

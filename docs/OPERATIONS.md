@@ -238,3 +238,7 @@ Record exact runtime SHA and actual host acceptance separately from CI.
    channel and the WebUI selects its own Actions artifact.
 4. Verify image guidance, local help, text and forwarded output, query tester
    output, group settings, and consistent freshness on cache or snapshot results.
+
+## Sales hosting
+
+See sales/DEPLOYMENT.md before any sales trial. Keep the target in a separate process and data directory. Do not use fleet launchers.

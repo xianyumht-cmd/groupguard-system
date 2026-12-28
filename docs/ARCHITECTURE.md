@@ -244,3 +244,7 @@ responsibilities.
 | Configuration, diagnostics and observability | GroupGuard query_api.ts, query_webui_facade.ts and query_delivery_observability.ts; service query admin and service_quality.py | **Medium.** App settings and platform delivery telemetry belong to GroupGuard; source settings and service stages belong to lolapisevers. | Keep config keys and precedence. Use typed delivery for admin tests; canonical correlation and route telemetry remain available. |
 | Storage, caching and scheduling | GroupGuard uses in-memory list tokens; service cross_query_service.py, cross_snapshot_service.py and storage_governance.py own data state | **Conforming.** Data and snapshots are already shared across formats and providers. | Keep bounds, singleflight, freshness and retention. Keep annotation content out of persistent state and caches. Verify concurrent and historical paths. |
 | Publication and update | self_update_service.ts and groupguard-build.yml; service V3 workflow, Release metadata and release_task_scheduler.py | **Conforming.** Different verified channels with a coordinated order. | Service first, then the successful main push artifact and normal plugins distribution. Verify direct forward selection and hashes. |
+
+## Sales hosting
+
+See sales/ARCHITECTURE.md for the isolated order store, SnowLuma routing, private delivery and Android receipt boundary.

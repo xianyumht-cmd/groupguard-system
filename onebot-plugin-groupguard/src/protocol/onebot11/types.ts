@@ -90,13 +90,18 @@ export function normalizeOneBotId(value: unknown): OneBotId | undefined {
   return undefined;
 }
 
+// Message hashes may be signed. Never use their absolute value: +n and -n are distinct.
+export function normalizeOneBotMessageId(value: unknown): OneBotId | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : normalizeOneBotId(value);
+}
+
 export function oneBotIdToString(value: unknown): string {
   const normalized = normalizeOneBotId(value);
   return normalized === undefined ? '' : String(normalized);
 }
 
 function copyNormalizedId(target: Record<string, unknown>, source: Record<string, unknown>, key: string): OneBotId | undefined {
-  const normalized = normalizeOneBotId(source[key]);
+  const normalized = key === 'message_id' ? normalizeOneBotMessageId(source[key]) : normalizeOneBotId(source[key]);
   if (normalized === undefined) delete target[key];
   else target[key] = normalized;
   return normalized;

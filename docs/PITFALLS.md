@@ -267,3 +267,7 @@ A raw WebUI test can report different results from a chat command and can
 send the user input to a provider the runtime would never call. Diagnostics
 for service-managed features use the same intranet delivery client and
 display validated final output and stable error codes.
+
+## Node 22 SQLite bundling
+
+Node 22 supports node:sqlite but its builtinModules list can omit that prefixed name. A newer Node build may pass while the Node 22 CI bundle resolves DatabaseSync through a browser stub. Keep node:sqlite explicitly external in Vite and check both CI and release builds.

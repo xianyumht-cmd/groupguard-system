@@ -1,4 +1,4 @@
-import { GROUPGUARD_SEND_SCENE_KEY } from '../send_wrapper_constants';
+import { GROUPGUARD_SEND_SCENE_KEY, SALES_VERBATIM } from '../send_wrapper_constants';
 import { loggingStateService } from '../state-services/logging_state_service';
 import { pluginState } from '../../state';
 import { packageForwardMessages, packageOutgoingSegments } from '../../services/outgoing_risk_packager';
@@ -92,6 +92,7 @@ export class PluginStateContextAdapter {
     if (groupId === undefined || groupId === null || String(groupId) === '') return false;
 
     const scene = this.getSendScene(params);
+    if (scene === 'sales') return false; // Already selected by the sales length/QR rule.
     const masterEnabled = global.botSendWrapperEnabled === true;
     const mode = String(global.botSendWrapperMode || 'normal');
     if (!masterEnabled || mode !== 'forward') return false;
@@ -126,6 +127,7 @@ export class PluginStateContextAdapter {
   private sanitizeSendParams(actionName: string, params: unknown): unknown {
     if (!params || typeof params !== 'object' || Array.isArray(params)) return params;
     const next = stripWrapperMeta(params) as any;
+    if (this.getSendScene(params) === 'sales_delivery') next[SALES_VERBATIM] = true;
     if (actionName === 'send_group_msg' && Array.isArray(next.message)) {
       const groupId = String(next.group_id ?? next.groupId ?? '');
       const scene = this.getSendScene(params);

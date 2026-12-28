@@ -123,3 +123,7 @@ The next task should be one of these explicit scopes only:
 3. **new product/maintenance work** — start from current `main` and one bounded requirement.
 
 Do not resume broad audit mode unless new current-main evidence justifies it.
+
+## Sales hosting
+
+PR #104 adds opt-in sales hosting. An isolated instance exists. The dual-channel update keeps reception off for owner acceptance. See sales/IMPLEMENTATION_STATUS.md.

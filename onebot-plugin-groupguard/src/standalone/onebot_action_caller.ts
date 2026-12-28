@@ -1,3 +1,4 @@
+import { SALES_VERBATIM } from '../core/send_wrapper_constants';
 import { configStateService } from '../core/state-services/config_state_service';
 import { NormalizingOneBotActionClient } from '../protocol/onebot11/action_client';
 import { normalizeOutputLocale } from '../services/output_locale_service';
@@ -23,6 +24,8 @@ function resolveLocaleForAction(action: string, params: unknown): 'zh-CN' | 'zh-
 export class OneBotActionCaller extends NormalizingOneBotActionClient {
   constructor(client: OneBotWsClient) {
     super(async (action, params) => {
+      // Never translate a card or submit it to the translation provider.
+      if ((params as any)?.[SALES_VERBATIM]) return client.call(action, params);
       const locale = resolveLocaleForAction(action, params);
       const localized = await localizeOneBotSendParamsSafe(action, params, locale);
       return client.call(action, localized);

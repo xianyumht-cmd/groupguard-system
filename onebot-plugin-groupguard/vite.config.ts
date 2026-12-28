@@ -74,7 +74,8 @@ export default defineConfig(({ mode }) => {
         fileName: () => entryName,
       },
       rollupOptions: {
-        external: [...nodeModules],
+        // Node 22 can load node:sqlite even when builtinModules omits this prefixed-only module.
+        external: [...nodeModules, 'node:sqlite'],
         output: {
           manualChunks,
           entryFileNames: entryName,

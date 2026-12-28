@@ -104,6 +104,29 @@ assert.equal(validGroupMessage.group_id, '10001');
 assert.equal(validGroupMessage.user_id, 20002);
 assert.equal(validGroupMessage.sender?.role, 'admin');
 
+// Some OneBot hosts use signed message hashes. Identity fields stay unsigned.
+for (const id of [-2147483648, -42, 42, '-42', 'session:a']) {
+  for (const message_type of ['group', 'private']) {
+    const event = normalizeOneBotEvent({ ...validGroupMessage, message_type, message_id: id });
+    assert.ok(event && isOneBotMessageEvent(event));
+    assert.equal(event.message_id, id);
+    assert.equal(normalizeOneBotEvent(event)?.message_id, id);
+  }
+  const recalled = normalizeOneBotEvent({
+    post_type: 'notice', notice_type: 'group_recall', user_id: 123, group_id: 456, message_id: id,
+  });
+  assert.equal(recalled?.message_id, id);
+}
+assert.equal(normalizeOneBotId(-42), undefined);
+assert.equal(normalizeOneBotEvent({ ...validGroupMessage, user_id: -42 }), null);
+assert.equal(normalizeOneBotEvent({ ...validGroupMessage, group_id: -42 }), null);
+for (const invalid of [-1.5, NaN, Infinity, -Infinity, Number.MIN_SAFE_INTEGER - 1, {}, []]) {
+  assert.equal(normalizeOneBotEvent({ ...validGroupMessage, message_id: invalid })?.message_id, undefined);
+  assert.equal(normalizeOneBotEvent({
+    post_type: 'notice', notice_type: 'group_recall', user_id: 123, group_id: 456, message_id: invalid,
+  }), null);
+}
+
 const unknownRoleMessage = normalizeOneBotEvent({
   post_type: 'message',
   message_type: 'group',
