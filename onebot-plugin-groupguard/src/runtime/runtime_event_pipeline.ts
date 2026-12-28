@@ -1,5 +1,5 @@
 import type { GroupGuardRuntimeContext } from '../runtime/runtime_context';
-import { normalizeOneBotEvent, oneBotIdToString } from '../protocol/onebot11/types';
+import { normalizeOneBotEvent, normalizeOneBotMessageId, oneBotIdToString } from '../protocol/onebot11/types';
 import { authManager } from '../auth';
 import { isQaOnlyBotRole, isQueryOnlyBotRole, shouldBlockByBotRole, type BotRoleIntent } from '../core/bot_role';
 import { authStateService } from '../core/state-services/auth_state_service';
@@ -140,7 +140,7 @@ export async function handlePluginEvent(ctx: GroupGuardRuntimeContext, event: un
   }
 
   if (e.post_type === 'notice' && e.notice_type === 'group_recall') {
-    const messageId = oneBotIdToString(e.message_id);
+    const messageId = String(normalizeOneBotMessageId(e.message_id) ?? '');
     const userId = oneBotIdToString(e.user_id);
     if (!messageId || !userId) return;
     if (splitRole && blockEventByRole(`group=${groupId} message=${messageId}`, 'moderation_like')) return;

@@ -175,8 +175,10 @@ async function verify(self, wrap = true) {
     await api('start');
     assert.ok((await api('state')).accepting);
     emit(1, '商品', self);
-    emit(2, '购买 测试商品 1');
-    emit(2, '购买 测试商品 1');
+    // A signed numeric ID, its transport replay, and a second distinct negative ID.
+    const purchaseId = wrap ? -2147483648 : 2;
+    emit(purchaseId, '购买 测试商品 1');
+    emit(purchaseId, '购买 测试商品 1');
     await wait(() => messages.length > 0, 'purchase reply');
     const orders = await api('orders');
     assert.equal(orders.length, 1, messages[0]?.messages?.[0]?.data.content[0].data.text);
@@ -205,14 +207,18 @@ async function verify(self, wrap = true) {
     assert.equal(content[1].type, 'image');
     assert.equal(content[1].data.file, 'base64://' + stub.toString('base64'));
     assert.ok(!JSON.stringify(messages).includes(card));
+    emit(-2, '我的订单');
+    await wait(() => messages.length >= 2, 'signed order query');
+    assert.ok(JSON.stringify(messages[1]).includes(id));
+    assert.equal((await api('orders')).length, 1);
     await api('stop');
     assert.equal((await api('state')).accepting, false);
     emit(3, '购买 test1 1 微信', 30000003);
     await api('confirm', { id, amount, channel: 'wechat', reference: random() });
     await wait(async () => (await api('orders'))[0]?.status === 'DELIVERED', 'durable delivery after stop');
-    assert.equal(messages.length, 2);
+    assert.equal(messages.length, 3);
     assert.ok(messages.every((m) => m.action === action && m.user_id === user));
-    assert.ok(JSON.stringify(messages[1]).includes(card));
+    assert.ok(JSON.stringify(messages[2]).includes(card));
     assert.equal((await api('report')).total, amount);
     assert.equal((await api('orders')).length, 1);
     assert.ok(!log.includes(card));
