@@ -11,7 +11,7 @@ A 机使用 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。仓库根�
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" devices -l
 ```
 
-每次构建输出到独立的 `android/build/<构建目录>/`，最低 Android 8.0，包名 cn.groupguard.receipts。默认生成 GroupGuard-Receipt-0.2-diagnostic.apk，使用本机 build/diagnostic.jks，仅适用于新设备或相同签名的旧包。不能用它覆盖当前 OPPO 上的调试签名版。不要提交构建目录或分发签名材料。
+每次构建输出到独立的 `android/build/<构建目录>/`，最低 Android 8.0，包名 cn.groupguard.receipts。默认生成 GroupGuard-Receipt-0.3-diagnostic.apk，使用本机 build/diagnostic.jks，仅适用于新设备或相同签名的旧包。不能用它覆盖当前 OPPO 上的调试签名版。不要提交构建目录或分发签名材料。
 
 ### 现有调试版的兼容构建
 
@@ -21,7 +21,7 @@ A 机使用 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。仓库根�
 ./android/build.ps1 -CompatibilityJar (Resolve-Path android/build/uber-apk-signer.jar).Path
 ```
 
-脚本核对归档 SHA-256，仅将其作为 ZIP 读取内置的公共测试签名材料，由 Android SDK apksigner 完成签名、验签和证书指纹校验。只将通过校验的 GroupGuard-Receipt-0.2-compat.apk 用作测试候选。该签名公开可用，不能证明应用来源，正式上线需要独立受保护的签名与重新配对方案。更换签名通常需要卸载，可能丢失本地配对和待发通知，禁止将卸载作为自动恢复步骤。
+脚本核对归档 SHA-256，仅将其作为 ZIP 读取内置的公共测试签名材料，由 Android SDK apksigner 完成签名、验签和证书指纹校验。只将通过校验的 GroupGuard-Receipt-0.3-compat.apk 用作测试候选。该签名公开可用，不能证明应用来源，正式上线需要独立受保护的签名与重新配对方案。更换签名通常需要卸载，可能丢失本地配对和待发通知，禁止将卸载作为自动恢复步骤。
 ## 接收端
 
 仅为主 QQ 对应的 GroupGuard 进程配置。默认无监听。给 B 机分配固定私网 IPv4，准备包含该地址 IP SAN 的 PEM 证书与独立私钥。可在受限目录中运行以下示例，替换示例地址，先确认文件名未占用。
@@ -42,12 +42,12 @@ openssl req -x509 -newkey rsa:3072 -nodes -days 365 -keyout receipt.key -out rec
 
 ## 数据和验收边界
 
-手机私有队列仅保留来源渠道、分金额、通知时间和事件摘要，最多 256 条。监听运行时清除 24 小时以上事件，断网重试并在服务端确认后删除。异常退出可能丢失最后尚未落盘的通知。设备离线、通知隐藏或格式不匹配均需人工核账。手机按包名、标题和完整金额句式匹配，0.2 按交接样例支持带条数、助手前缀与到店后缀的微信正文，以及支付宝标题金额与新顾客后缀。支付宝标题含完整收款句时忽略推广正文，固定标题仍兼容原正文路径。仅接受明确格式，不从任意前后文搜索金额。配对输入框保持遮蔽。
+手机私有队列仅保留来源渠道、分金额、通知时间和事件摘要，最多 256 条。监听运行时清除 24 小时以上事件，断网重试并在服务端确认后删除。异常退出可能丢失最后尚未落盘的通知。设备离线、通知隐藏或格式不匹配均需人工核账。手机按包名、标题和完整金额句式匹配，0.3 支持两渠道金额后最多 60 个单行字符，兼容老顾客和新顾客等后缀。源码版在现场通配规则上额外排除退款、撤销和第二个金额等明显异常。仍支持带条数、助手前缀与到店后缀的微信正文，以及支付宝标题金额与新顾客后缀。支付宝标题含完整收款句时忽略推广正文，固定标题仍兼容原正文路径。仅接受明确格式，不从任意前后文搜索金额。配对输入框保持遮蔽。
 
 已在 A 机构建、校验 v2/v3 签名并通过 Java 解析断言。执行 `node onebot-plugin-groupguard/scripts/verify-sales-device.mjs` 可测试回环 TLS、未授权请求、配对、时钟、重放、心跳、金额、延迟、重启与撤销。测试要求 OpenSSL。
 ### OPPO 安装核对
 
-OPPO Android 11 当前安装版本为 0.1（1）。本次仅只读拉取安装包，核对包名、版本和证书。0.2（2）通过 28 项 Java 解析用例，兼容包 v2/v3 验签通过，签名证书 SHA-256 与现装包相同。未安装新包，未验证覆盖升级、配对保留或新版端到端收款。
+现场 0.3 归档与源码版有上述过滤差异。构建验签不代表已安装源码版，真实收款由机主验收。
 
 以下项目仍待验收。
 

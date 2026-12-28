@@ -80,7 +80,9 @@ export function recommend(catalog: Row[], text: string) {
     })
     .sort((a, b) => b.score - a.score || (/便宜|低价|预算/.test(text) ? a.item.price - b.item.price : 0));
 }
-export type Quote = { sku: string; qty: number; channel: string; price: number; expires: number };
+export const priceKey = (item: Row) =>
+  [item.price, item.discount ?? 0, item.suffixMin ?? 0, item.suffixMax ?? 0].join('/');
+export type Quote = { sku: string; qty: number; channel: string; price: string; expires: number };
 export function suggest(text: string, item: Row | undefined, previous?: Quote): Quote | undefined {
   if (!item || /不买|别买|取消|不用|不要|不想|不需要|假如|如果|怎么|多少钱|[?？]/.test(text)) return;
   const quantity = /(?:^|买|要|来|换成|改成|\s)([一二两三四五六七八九十]|\d+)\s*(?:张|份|个|套|件|把|$)/.exec(
@@ -100,5 +102,5 @@ export function suggest(text: string, item: Row | undefined, previous?: Quote): 
   const number = quantity?.[1]?.replace('两', '二');
   const qty = number ? Number(number) || '零一二三四五六七八九十'.indexOf(number) : previous?.qty || 1;
   if (qty < 1 || qty > 10) return;
-  return { sku: item.id, qty, channel, price: item.price, expires: Date.now() + 300000 };
+  return { sku: item.id, qty, channel, price: priceKey(item), expires: Date.now() + 300000 };
 }

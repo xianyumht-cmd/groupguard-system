@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   normalize,
   orderProducts,
+  priceKey,
   productMatches,
   rankKnowledge,
   recommend,
@@ -25,6 +26,12 @@ type Row = Record<string, any>;
 const qq = /^\d{5,15}$/;
 const day = 86400000;
 const money = (n: number) => Math.floor(n / 100) + '.' + String(n % 100).padStart(2, '0');
+function priceRange(item: Row, qty = 1) {
+  const base = item.price * qty;
+  const min = base + (item.suffixMin || 0) - (item.discount || 0);
+  const max = base + (item.suffixMax || 0);
+  return money(min) + (max === min ? '' : '～¥' + money(max));
+}
 const label = '【销售助手】';
 export class Hosting {
   private db: DatabaseSync;
@@ -282,7 +289,7 @@ export class Hosting {
           (this.c.until && this.c.until <= now) ||
           !this.orders
             .catalog()
-            .some((i) => i.stock && i.channels.some((x: string) => this.c[x as 'wechat' | 'alipay']?.trim()))
+            .some((i) => i.stock && ((this.c.sendQr && health.qr) || i.channels.some((x: string) => this.c[x as 'wechat' | 'alipay']?.trim())))
         )
           throw Error('检查账号、存储、库存、支付指引、设备及截止时间');
         if (!this.enabled) {
@@ -509,7 +516,7 @@ export class Hosting {
           c.scope === 'group'
             ? catalog
                 .slice(0, 5)
-                .map((i) => i.name + ' ¥' + money(i.price))
+                .map((i) => i.name + ' ¥' + priceRange(i))
                 .join('、') + '。订单请联系人工私聊。'
             : '商品咨询请私聊发送“商品”。群内不处理订单和付款。';
         await this.send(user, publicText, group, epoch);
@@ -525,7 +532,7 @@ export class Hosting {
       const menu =
         catalog
           .slice(0, 15)
-          .map((i) => i.id + ' ' + i.name + ' ¥' + money(i.price) + (i.stock ? '' : '（缺货）'))
+          .map((i) => i.id + ' ' + i.name + ' ¥' + priceRange(i) + (i.stock ? '' : '（缺货）'))
           .join('\n') || '暂时没有上架商品';
       const guide =
         '发送“购买 商品编号 数量”下单，也可用商品全名或别名，可附加微信或支付宝。发送“我的订单”查询。';
@@ -587,14 +594,14 @@ export class Hosting {
             .slice(0, 5)
             .map((o) => o.id + ' ' + o.name + ' ¥' + money(o.amount) + ' ' + o.status)
             .join('\n') || '暂无订单';
-      } else if (confirm && (!previous || previous.price !== item?.price)) {
+      } else if (confirm && (!previous || !item || previous.price !== priceKey(item))) {
         this.quotes.delete(user);
         answer = '商品或报价已变动，请重新选择。\n' + menu;
       } else if (buy) {
         this.quotes.delete(user);
         const candidates = orderProducts(catalog, buy.sku.trim());
         const chosen = candidates[0];
-        const methods: string[] = chosen?.channels.filter((m: 'wechat' | 'alipay') => c[m].trim()) || [];
+        const methods: string[] = chosen?.channels.filter((m: 'wechat' | 'alipay') => (c.sendQr && this.paymentImage) || c[m].trim()) || [];
         const channel = buy.channel === 'any' && methods.length === 1 ? methods[0] : buy.channel;
         if (!chosen) answer = '没有找到对应的在售商品，请核对商品编号或名称。\n' + menu;
         else if (candidates.length > 1)
@@ -602,7 +609,7 @@ export class Hosting {
             '有多个商品使用这个名称，请改用商品编号下单。\n' +
             candidates
               .slice(0, 12)
-              .map((i) => i.id + ' ' + i.name + ' ¥' + money(i.price))
+              .map((i) => i.id + ' ' + i.name + ' ¥' + priceRange(i))
               .join('\n');
         else if (!methods.length || (channel !== 'any' && !methods.includes(channel)))
           answer = '该商品暂不支持所选收款方式，请联系人工。';
@@ -613,11 +620,12 @@ export class Hosting {
           try {
             const o = this.orders.create(user, chosen.id, buy.qty, channel, id);
             const both = channel === 'any';
-            const image = both && c.sendQr && this.paymentImage;
+            const image = c.sendQr && this.paymentImage;
             if (image && o.status === 'AWAITING_PAYMENT' && o.expires > now) imageOrder = o.id;
             const payment = both ? '微信或支付宝任选一种' : channel === 'wechat' ? '仅限微信' : '仅限支付宝';
             const hint = image
-              ? '请按下方收款图扫码，未收到图片请转人工。'
+              ? (both ? '请用微信或支付宝' : channel === 'wechat' ? '请仅用微信' : '请仅用支付宝') +
+                '扫描下方对应收款码，按订单金额付款。未收到图片请转人工。'
               : both
                 ? [c.wechat, c.alipay].join('\n')
                 : channel === 'wechat'
@@ -665,8 +673,8 @@ export class Hosting {
               item.name +
               ' ×' +
               proposal.qty +
-              '，标价合计 ¥' +
-              money(item.price * proposal.qty) +
+              '，预计应付 ¥' +
+              priceRange(item, proposal.qty) +
               '。' +
               (proposal.channel === 'any'
                 ? '微信或支付宝'
@@ -683,7 +691,7 @@ export class Hosting {
             options
               .map(({ item: i }) =>
                 [
-                  i.id + ' ' + i.name + ' ¥' + money(i.price),
+                  i.id + ' ' + i.name + ' ¥' + priceRange(i),
                   i.platform,
                   i.duration,
                   i.intro || i.description,
@@ -702,7 +710,7 @@ export class Hosting {
               .map((x) => x.row.question)
               .join('\n');
         } else if (item && /价格|多少钱|优惠|便宜|议价|折扣|购买|下单|续费|微信|支付宝/.test(text))
-          answer = item.name + ' ¥' + money(item.price) + '\n' + guide + '\n例如：购买 ' + item.id + ' 1';
+          answer = item.name + ' ¥' + priceRange(item) + '\n' + guide + '\n例如：购买 ' + item.id + ' 1';
         else if (local) answer = local.answer;
         else if (item && /安装|下载|售后|使用|怎么用|教程/.test(text))
           answer = [item.tutorial, item.download, item.usage, item.afterSale].filter(Boolean).join('\n');
@@ -713,7 +721,7 @@ export class Hosting {
             [item.name, item.id, ...item.aliases].some((x) => normalize(x) === normalize(text)))
         )
           answer = [
-            item.name + ' ¥' + money(item.price),
+            item.name + ' ¥' + priceRange(item),
             item.intro || item.description,
             item.duration,
             item.platform,
@@ -735,7 +743,7 @@ export class Hosting {
               .map((x) => x.item)
               .map((i) => [
                 i.name,
-                i.name + ' ¥' + money(i.price) + '\n' + (i.intro || i.description) + '\n' + guide,
+                i.name + ' ¥' + priceRange(i) + '\n' + (i.intro || i.description) + '\n' + guide,
               ]),
           ];
           const index = await this.advisor.choose(
@@ -748,7 +756,7 @@ export class Hosting {
           answer =
             choices[index]?.[1] ||
             (item
-              ? [item.name + ' ¥' + money(item.price), item.intro || item.description, guide]
+              ? [item.name + ' ¥' + priceRange(item), item.intro || item.description, guide]
                   .filter(Boolean)
                   .join('\n')
               : '');

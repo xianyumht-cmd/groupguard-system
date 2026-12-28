@@ -279,6 +279,19 @@ if (!isMainThread) {
       assert.equal(autoSends, i < 2 ? i + 1 : i);
       assert.equal(o.mine('500')[0].status, 'DELIVERED');
     }
+    const pricing = { price: 2500, minPrice: 2500, discount: 0, suffixMin: 1, suffixMax: 2 };
+    assert.throws(() => product('plus', { ...pricing, suffixMax: 100 }));
+    assert.throws(() => product('plus', { ...pricing, suffixMin: 3 }));
+    assert.throws(() => product('plus', { ...pricing, minPrice: 2499, discount: 1 }));
+    product('plus', pricing);
+    stock('plus', 'plus-a\nplus-b\nplus-c\nplus-d\nplus-e\nplus-f');
+    const plusFirst = o.create('600', 'plus', 2, 'any', 'plus1');
+    const plusNext = o.create('601', 'plus', 2, 'wechat', 'plus2');
+    assert.equal(plusFirst.standard, 5000);
+    assert.deepEqual([plusFirst.amount, plusNext.amount].sort(), [5001, 5002]);
+    assert.equal(o.create('600', 'plus', 2, 'any', 'plus1').amount, plusFirst.amount);
+    assert.throws(() => o.create('602', 'plus', 2, 'wechat', 'plus3'), /同额/);
+    assert.equal(o.catalog().find((x) => x.id === 'plus').stock, 2);
     const broken = new DatabaseSync(':memory:');
     broken.exec('CREATE TABLE so_order (id TEXT PRIMARY KEY)');
     assert.throws(() => new Orders(broken, key, '10000'));

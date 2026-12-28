@@ -14,10 +14,12 @@ final class Parser {
     private static final Pattern WECHAT = Pattern.compile(
         "(?:\\[[1-9][0-9]{0,3}条\\][ \\t]*)?(?:微信收款助手[:：][ \\t]*)?" +
         "(?:微信支付收款|微信收款|(?:微信支付[ \\t]*)?" + COMMON + ")" +
-        AMOUNT + "(?:\\(朋友到店\\)|（朋友到店）)?[。！!]?");
+        AMOUNT + ".{0,60}");
     private static final Pattern ALIPAY = Pattern.compile(
         "(?:你已成功收款|支付宝到账|(?:支付宝[ \\t]*)?" + COMMON + ")" +
-        AMOUNT + "(?:\\(新顾客消费\\)|（新顾客消费）)?[。！!]?");
+        AMOUNT + ".{0,60}");
+    private static final Pattern UNSAFE = Pattern.compile(
+        "退款|退回|已退|撤销|撤回|失败|取消|未到账|[0-9][ \\t]*元");
     static int cents(String channel, String title, String body) {
         if (title == null || title.length() > 128) return 0;
         title = title.trim();
@@ -35,6 +37,8 @@ final class Parser {
             }
         } else return 0;
         if (!m.matches()) return 0;
+        String text = m.group();
+        if (UNSAFE.matcher(text.substring(text.indexOf('元') + 1)).find()) return 0;
         int n = Integer.parseInt(m.group(1)) * 100;
         if (m.group(2) != null) n += Integer.parseInt((m.group(2) + "0").substring(0, 2));
         return n <= 100000000 ? n : 0;

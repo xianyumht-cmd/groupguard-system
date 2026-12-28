@@ -156,6 +156,10 @@ export class Orders {
     check(/^[\p{L}\p{N}_-]+$/u.test(id), '商品编号格式错误');
     const price = integer(p.price, 1);
     const minPrice = integer(p.minPrice ?? price, 1, price);
+    const suffixMax = integer(p.suffixMax ?? 0, 0, 99);
+    const suffixMin = integer(p.suffixMin ?? 0, 0, suffixMax);
+    check(!suffixMax || !p.discount, '随机加价与优惠不能同时启用');
+    integer(price + suffixMax, 1);
     const parts = list(p.parts ?? [], 10);
     const channels = list(p.channels ?? ['wechat', 'alipay'], 2).map(channel);
     check(channels.length && !parts.includes(id));
@@ -177,6 +181,8 @@ export class Orders {
       name: value(p.name),
       price,
       minPrice,
+      suffixMin,
+      suffixMax,
       discount: integer(p.discount ?? 0, 0, Math.min(999, price - minPrice)),
       parts,
       channels,
@@ -239,6 +245,9 @@ export class Orders {
           id,
           name,
           price,
+          suffixMin = 0,
+          suffixMax = 0,
+          discount = 0,
           stock,
           aliases,
           channels,
@@ -255,6 +264,9 @@ export class Orders {
           id,
           name,
           price,
+          suffixMin,
+          suffixMax,
+          discount,
           stock,
           aliases,
           channels,
@@ -321,7 +333,7 @@ export class Orders {
       if (replay) return replay;
       const item = this.product(sku);
       check(item.enabled && methods.every((m) => item.channels.includes(m)), '商品或渠道不可用');
-      integer(item.price * qty, 1);
+      integer(item.price * qty + (item.suffixMax ?? 0), 1);
       const previous = this.get(
         'SELECT ' + columns + ' FROM so_order WHERE user=? AND status IN ' + pending + ' LIMIT 1',
         user,
@@ -355,9 +367,13 @@ export class Orders {
       }
       const now = Date.now();
       let amount = 0;
-      const start = randomInt(item.discount + 1);
-      for (let n = 0; n <= item.discount; n++) {
-        const candidate = item.price * qty - ((start + n) % (item.discount + 1));
+      const extra = item.suffixMax ?? 0;
+      const low = item.suffixMin ?? 0;
+      const slots = extra ? extra - low + 1 : item.discount + 1;
+      const start = randomInt(slots);
+      for (let n = 0; n < slots; n++) {
+        const offset = (start + n) % slots;
+        const candidate = item.price * qty + (extra ? low + offset : -offset);
         if (
           !this.get(
             "SELECT 1 FROM so_order WHERE channel IN ('any',?,?) AND amount=? AND (expires>? OR status IN " +

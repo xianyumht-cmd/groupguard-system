@@ -29,13 +29,13 @@ try {
     try {
       [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('debug.keystore'),$ks)
     } finally { $archive.Dispose() }
-    $apk=Join-Path $out 'GroupGuard-Receipt-0.2-compat.apk'
+    $apk=Join-Path $out 'GroupGuard-Receipt-0.3-compat.apk'
   } else {
     $ks=Join-Path $PSScriptRoot 'build\diagnostic.jks'
     if (!(Test-Path $ks)) {
       Invoke-Checked keytool -genkeypair -keystore $ks -alias diagnostic -keyalg RSA -keysize 3072 -validity 3650 -storepass android -keypass android -dname "CN=GroupGuard Diagnostic"
     }
-    $apk=Join-Path $out 'GroupGuard-Receipt-0.2-diagnostic.apk'
+    $apk=Join-Path $out 'GroupGuard-Receipt-0.3-diagnostic.apk'
   }
   try {
     Invoke-Checked "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:android --out $apk "$out\aligned.apk"

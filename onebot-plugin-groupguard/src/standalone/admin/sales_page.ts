@@ -180,12 +180,14 @@ async function show(){
   function edit(x){
    box.replaceChildren()
    const spec=product?[
-    ['id','商品 ID','text',true],['name','名称','text',true],['category','分类'],['aliases','别名','list'],['price','标准售价（分）','number',true],['minPrice','最低价（分）','number',true],['negotiable','允许议价','bool'],['discount','最大优惠（分）','number'],['duration','使用期限'],['platform','适用平台'],['image','商品图片地址','url'],['download','下载地址','url'],['parts','套餐内商品 ID（单品留空）','list'],['limit','每人限购数量（0 不限）','number'],['threshold','库存预警线','number'],['enabled','上架销售','bool'],['test','测试商品（单独统计）','bool'],['description','商品描述','area'],['intro','AI 可见介绍','area'],['tutorial','安装教程','area'],['usage','使用说明','area'],['afterSale','售后政策','area'],['template','发货模板，使用 {cards} 插入卡密','area']
+    ['id','商品 ID','text',true],['name','名称','text',true],['category','分类'],['aliases','别名','list'],['price','标准售价（分）','number',true],['minPrice','最低价（分，留空同售价）','number'],['negotiable','允许议价','bool'],['discount','每单最大优惠（分）','number'],['suffixMin','每单加价下限（分）','number'],['suffixMax','每单加价上限（分）','number'],['duration','使用期限'],['platform','适用平台'],['image','商品图片地址','url'],['download','下载地址','url'],['parts','套餐内商品 ID（单品留空）','list'],['limit','每人限购数量（0 不限）','number'],['threshold','库存预警线','number'],['enabled','上架销售','bool'],['test','测试商品（单独统计）','bool'],['description','商品描述','area'],['intro','AI 可见介绍','area'],['tutorial','安装教程','area'],['usage','使用说明','area'],['afterSale','售后政策','area'],['template','发货模板，使用 {cards} 插入卡密','area']
    ]:[['title','标题','text',true],['question','标准问题','text',true],['aliases','相似问题','list'],['sku','关联商品 ID'],['category','分类'],['source','来源'],['version','适用版本'],['priority','优先级','number'],['enabled','审核通过并启用','bool'],['answer','标准答案','area',true]]
-   const f=form(box,spec,{test:false,...x},'保存',v=>{
+   const f=form(box,spec,{test:false,suffixMin:0,suffixMax:0,...x},'保存',v=>{
     if(product){
      v.channels=Array.from(f.querySelectorAll('input[value=wechat]:checked,input[value=alipay]:checked')).map(i=>i.value)
      if(!v.channels.length)throw Error('请至少选择一种付款方式')
+     if(!f.elements.namedItem('minPrice').value)v.minPrice=v.price
+     if(v.suffixMin>v.suffixMax||v.suffixMax>99||v.suffixMax&&v.discount)throw Error('加价上下限须为 0～99 分，下限不超过上限，不能同时设优惠')
      if(v.price<=0||v.minPrice<=0||v.minPrice>v.price||v.discount>v.price-v.minPrice)throw Error('请检查售价、最低价和优惠范围')
     }else if(x.id)v.id=x.id
     if(product&&v.test)return change('product',v,'确认保存为测试商品？订单金额将单独统计。请仅使用测试库存。')
@@ -193,6 +195,18 @@ async function show(){
    })
    if(product){
     if(x.id)f.querySelector('input').readOnly=true
+    const fields=f.querySelector('.fields')
+    const preview=add(fields,'div','','wide')
+    add(preview,'small','每单只调整一次。售价 2500 分，加价 1～99 分，单件应付 25.01～25.99 元。加价与优惠二选一，均填 0 为固定价。')
+    f.elements.namedItem('suffixMax').parentElement.after(preview)
+    const range=add(preview,'p')
+    for(const k of ['suffixMin','suffixMax'])f.elements.namedItem(k).max=99
+    const update=()=>{
+     const n=k=>Number(f.elements.namedItem(k).value)
+     const price=n('price'),lo=n('suffixMin'),hi=n('suffixMax'),off=n('discount')
+     range.textContent=lo>hi||hi>99||hi&&off||off>price-(n('minPrice')||price)?'请检查加价或优惠范围':price?'单件应付 '+money(price+lo-off)+' ～ '+money(price+hi)+'，两件合计 '+money(price*2+lo-off)+' ～ '+money(price*2+hi):''
+    }
+    f.addEventListener('input',update);update()
     const channels=row(f.querySelector('.fields'))
     for(const c of ['wechat','alipay']){
      const box=add(add(channels,'label',channel(c)),'input')
@@ -238,7 +252,7 @@ async function show(){
    const source=!filter?data:filter==='all'?data.filter(x=>clashes(x).length):conflicts[Number(filter)][1]
    const needle=normalize(search.value)
    const rows=needle?source.filter(x=>[x.id,x.name,x.title,x.question,...(x.aliases||[]),x.sku].some(v=>normalize(v).includes(needle))):source
-   table(grid,product?['编号','名称','售价','库存','状态']:['标题','问题','相似问题','重复问法','商品','审核'],rows.slice((page-1)*30,page*30),x=>product?[x.id,(x.test?'【测试商品】':'')+x.name,money(x.price),x.stock,x.enabled?'在售':'下架']:[x.title,x.question,x.aliases.join('、')||'—',clashes(x).join('、')||'—',x.sku,x.enabled?'已启用':'未启用'],(bar,x)=>{
+   table(grid,product?['编号','名称','售价','库存','状态']:['标题','问题','相似问题','重复问法','商品','审核'],rows.slice((page-1)*30,page*30),x=>product?[x.id,(x.test?'【测试商品】':'')+x.name,money(x.price)+(x.suffixMax?'（每单加 '+x.suffixMin+'～'+x.suffixMax+' 分）':x.discount?'（最多减 '+x.discount+' 分）':''),x.stock,x.enabled?'在售':'下架']:[x.title,x.question,x.aliases.join('、')||'—',clashes(x).join('、')||'—',x.sku,x.enabled?'已启用':'未启用'],(bar,x)=>{
     btn(bar,'编辑',()=>{if(!discard())return;caption.textContent=product?'编辑商品':'审核知识';edit(x);editor.open=true;editor.scrollIntoView()})
     if(product)btn(bar,'库存',()=>{sku=x.id;tab=3;page=1;return show()})
    })
@@ -289,7 +303,7 @@ async function show(){
   form(p,[['q','完整订单号、商品 ID 或客户 QQ'],['status','订单状态',filters]],{q:query,status},'筛选订单',v=>{query=v.q;status=v.status;page=1;return show()})
   const orders=await api('orders',{page,q:query,status})
   const reconciliation=add(p,'div')
-  table(p,['订单号 / 时间','客户 QQ','商品','应付','渠道','进度','备注 / 原因'],orders,x=>[x.id+' · '+date(x.created),x.user,(x.test?'【测试订单】':'')+x.name+' × '+x.qty,money(x.amount),x.paidChannel?'实收 · '+channel(x.paidChannel):channel(x.channel),statuses[x.status]||x.status,[x.note,x.reason].filter(Boolean).join(' / ')],(b,x)=>{
+  table(p,['订单号 / 时间','客户 QQ','商品','应付','渠道','进度','备注 / 原因'],orders,x=>[x.id+' · '+date(x.created),x.user,(x.test?'【测试订单】':'')+x.name+' × '+x.qty,money(x.amount)+(x.amount===x.standard?'':'（原价 '+money(x.standard)+(x.amount>x.standard?' 加 ':' 减 ')+money(Math.abs(x.amount-x.standard))+'）'),x.paidChannel?'实收 · '+channel(x.paidChannel):channel(x.channel),statuses[x.status]||x.status,[x.note,x.reason].filter(Boolean).join(' / ')],(b,x)=>{
    const id=x.id
    if(['AWAITING_PAYMENT','PAYMENT_PENDING_REVIEW'].includes(x.status)){
     btn(b,'核账',()=>{
@@ -349,7 +363,7 @@ async function show(){
  if(tab===8){
   add(p,'small','通知自动发货适用于全部商品。配对手机的收款通知在有效期内唯一匹配渠道与金额即发货，不验证官方流水和付款人，存在误报和同额错配风险。异常单请核对官方账单。')
   numbers(p,{'二合一码文件':h.qr?'可用':'未就绪'})
-  add(p,'small','开启后，仅限微信和支付宝任选的订单自动私聊发送二合一码。指定渠道、未配置图片或文件不可用时，仅发送文字收款指引。文件状态以本次实例启动时的校验结果为准。')
+  add(p,'small','开启后，指定微信、指定支付宝和任选渠道的订单都会私聊发送二合一码。指定渠道时仅匹配该渠道。图片不可用时仅发送文字收款指引。文件状态以本次实例启动时的校验结果为准。')
   form(p,[['sendQr','自动发送二合一码','bool'],['mode','核验方式',{MANUAL:'人工核账',ASSISTED:'通知辅助核账',NOTICE_AUTO:'通知自动发货（全部商品）'}],['wechat','微信收款指引','area'],['alipay','支付宝收款指引','area']],{...c,sendQr:c.sendQr===true},'保存收款设置',save)
   table(p,['时间','渠道','金额','事件编号','关联订单','状态'],await api('payments'),x=>[date(x.time),channel(x.channel),money(x.amount),x.eventId,x.orderId,statuses[x.status]||x.status])
  }

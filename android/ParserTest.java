@@ -17,6 +17,13 @@ public class ParserTest {
         check(13,"alipay","成功收款0.13元",null);
         check(2550,"alipay","支付宝","支付宝到账 25.5元");
         check(100000000,"alipay","收钱到账","收款到账1000000元");
+        check(100,"wechat","微信收款助手","微信支付收款1.00元（老顾客消费）");
+        check(100,"wechat","微信支付","微信支付收款1.00元 老顾客");
+        check(13,"alipay","你已成功收款0.13元（老顾客）","");
+        check(80,"alipay","支付宝","收款到账0.80元（老顾客）");
+        check(80,"alipay","支付宝","收款到账0.80元"+"客".repeat(60));
+        check(0,"alipay","支付宝","收款到账0.80元"+"客".repeat(61));
+        check(0,"wechat","微信支付","微信支付收款1元\n老顾客");
         check(0,"wechat","朋友","微信收款3.01元");
         check(0,"wechat","微信支付","收款到账元");
         check(0,"wechat","微信支付","收款到账0.019元");

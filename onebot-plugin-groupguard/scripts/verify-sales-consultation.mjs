@@ -114,6 +114,22 @@ try {
   assert(called);
   assert.equal(api('state').stats.tokens, 80);
   assert.equal(api('orders').length, 2);
+  h.close();
+  process.env.GG_SALES_QR_SHA256 = createHash('sha256').update(stub).digest('hex');
+  h = new Hosting(dir, self, key, link);
+  fail = false;
+  api('save', { ai: false, wechat: '', alipay: '', sendQr: true });
+  api('product', { ...item, id: 'S2', price: 2500, suffixMin: 1, suffixMax: 99 });
+  api('import', { sku: 'S2', text: 'new-a\nnew-b' });
+  for (const [method, name, buyer] of [['wechat', '微信', '511111'], ['alipay', '支付宝', '522222']]) {
+    await chat('购买 S2 1 ' + name, buyer);
+    assert.equal(sent.at(-1).type, 'image');
+    assert.equal(sent.at(-1).user, buyer);
+    assert.ok(sent.at(-2).data.text.includes('仅用' + name));
+    const order = api('orders').find((o) => o.user === buyer);
+    assert.equal(order.channel, method);
+    assert.ok(order.amount > 2500 && order.amount <= 2599);
+  }
   console.log(
     'Consultation ranking, ambiguity, follow-up, isolation, dual QR, fallback, AI allowlist passed',
   );

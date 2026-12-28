@@ -134,6 +134,10 @@ try {
   })) {
     await desk.locator('[name="' + name + '"]').fill(value);
   }
+  await desk.locator('[name=suffixMin]').fill('1');
+  await desk.locator('[name=suffixMax]').fill('99');
+  assert.match(await desk.innerText(), /单件应付 ¥3.01 ～ ¥3.99，两件合计 ¥6.01 ～ ¥6.99/);
+  await capture('price');
   assert.equal(await desk.locator('[name=test]').inputValue(), 'false');
   await desk.locator('[name=test]').selectOption('true');
   await desk.locator('[name=enabled]').selectOption('true');
@@ -143,6 +147,9 @@ try {
   assert.equal(app.admin('products')[0].name, '<img src=x>');
   await click('编辑');
   assert.equal(await desk.locator('[name=test]').inputValue(), 'true');
+  assert.equal(await desk.locator('[name=suffixMax]').inputValue(), '99');
+  await desk.locator('[name=suffixMin]').fill('0');
+  await desk.locator('[name=suffixMax]').fill('0');
   await desk.locator('[name=name]').fill('体验卡');
   await click('保存');
   await ready();
